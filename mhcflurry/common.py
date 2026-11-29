@@ -29,7 +29,10 @@ from mhcgnomes import (
     Allele,
     AlleleWithoutGene,
     Gene,
+    Haplotype,
+    MhcClass,
     Serotype,
+    Species,
 )
 
 
@@ -148,8 +151,9 @@ def _parse_class1_allele(
         if isinstance(parsed_any_class, Serotype):
             message = (
                 "Ambiguous MHC serotype is not a specific allele: %s. "
-                "Provide a sequence-resolved allele such as HLA-A*02:01; "
-                "MHCflurry does not choose or average serotype members."
+                "Provide a sequence-resolved allele such as HLA-A*02:01, or "
+                "opt in to serotype expansion with --expand-serotypes (CLI) "
+                "or expand_serotypes=True / expand_serotype() (Python)."
                 % raw_name
             )
         elif getattr(parsed_any_class, "is_class2", False):
@@ -298,6 +302,232 @@ def normalize_sequence_resolved_allele_name(raw_name):
             )
         )
     return normalized
+
+
+def _coerce_allele_resolver(supported_alleles):
+    if supported_alleles is None:
+        return None
+    if isinstance(supported_alleles, AlleleKeyResolver):
+        return supported_alleles
+    if isinstance(supported_alleles, (set, frozenset, dict)):
+        return AlleleKeyResolver(supported_alleles)
+    return AlleleKeyResolver(set(supported_alleles))
+
+
+def _validate_max_members(max_members):
+    if max_members is None:
+        return None
+    if (
+        isinstance(max_members, bool)
+        or not isinstance(max_members, int)
+        or max_members < 1
+    ):
+        raise ValueError(
+            "max_members must be a positive integer or None; got %r"
+            % (max_members,)
+        )
+    return max_members
+
+
+def expand_serotype(
+        raw_name,
+        supported_alleles=None,
+        max_members=None,
+        use_allele_aliases=True,
+        raise_on_error=True):
+    """Expand a class-I MHC serotype name into its member alleles.
+
+    When ``raw_name`` parses as a class-I :class:`mhcgnomes.Serotype` (such as
+    ``HLA-A2``, ``A2``, ``HLA-B7``, or ``HLA-Bw4``), returns a deduplicated
+    list of normalized class-I member allele names. Non-serotype inputs
+    (specific alleles, custom registered keys, coarse ``Gene`` / ``MhcClass`` /
+    ``Haplotype`` labels, class-II names, or invalid strings) are NOT expanded
+    and fall through as ``[raw_name]`` so downstream allele validation applies
+    its standard strict behavior.
+
+    Parameters
+    ----------
+    raw_name : str
+        Allele or class-I serotype name.
+    supported_alleles : collection of str or AlleleKeyResolver, optional
+        If provided, filter expanded serotype members to alleles supported by
+        the target predictor (resolving retired/aliased keys via
+        :class:`AlleleKeyResolver`). Verbatim keys present in
+        ``supported_alleles`` pass through unchanged.
+    max_members : int, optional
+        Optional cap on the number of expanded member alleles returned.
+    use_allele_aliases : bool, default True
+        Passed to :func:`mhcgnomes.parse` when parsing the serotype and
+        normalizing member alleles.
+    raise_on_error : bool, default True
+        If True, raise ``ValueError`` for blank/non-string input or when a
+        class-I serotype has no supported member alleles. If False, return
+        ``[]`` for those cases.
+
+    Returns
+    -------
+    list of str
+    """
+    max_members = _validate_max_members(max_members)
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        message = (
+            "Invalid MHC allele or serotype name: %r. Expected a non-empty string."
+            % (raw_name,)
+        )
+        if raise_on_error:
+            raise ValueError(message)
+        return []
+
+    resolver = _coerce_allele_resolver(supported_alleles)
+    if resolver is not None and resolver.valid_keys and raw_name in resolver.valid_keys:
+        return [raw_name]
+
+    parsed = parse(
+        raw_name,
+        only_class1=True,
+        use_allele_aliases=use_allele_aliases,
+        infer_class2_pairing=False,
+        collapse_singleton_haplotypes=True,
+        collapse_singleton_serotypes=True,
+        raise_on_error=False,
+    )
+    if not isinstance(parsed, Serotype):
+        return [raw_name]
+
+    members = []
+    seen = set()
+    for member in getattr(parsed, "alleles", ()):
+        normalized = normalize_allele_name(
+            member.to_string(),
+            raise_on_error=False,
+            use_allele_aliases=use_allele_aliases,
+        )
+        if normalized is None:
+            continue
+        if resolver is not None:
+            normalized = resolver.resolve_to_key(normalized)
+            if normalized is None:
+                continue
+        if normalized not in seen:
+            seen.add(normalized)
+            members.append(normalized)
+            if max_members is not None and len(members) >= max_members:
+                break
+
+    if not members:
+        message = (
+            "MHC serotype %s has no supported class-I member alleles."
+            % raw_name
+        )
+        if raise_on_error:
+            raise ValueError(message)
+        return []
+    return members
+
+
+def expand_allele_list(
+        alleles,
+        supported_alleles=None,
+        max_members=None,
+        use_allele_aliases=True,
+        raise_on_error=True):
+    """Expand any class-I serotypes in ``alleles`` while preserving order.
+
+    Deduplicates the resulting allele list while preserving first-seen order.
+    """
+    max_members = _validate_max_members(max_members)
+    resolver = _coerce_allele_resolver(supported_alleles)
+    expanded = []
+    seen = set()
+    for raw_name in alleles:
+        for member in expand_serotype(
+            raw_name,
+            supported_alleles=resolver,
+            max_members=max_members,
+            use_allele_aliases=use_allele_aliases,
+            raise_on_error=raise_on_error,
+        ):
+            if member not in seen:
+                seen.add(member)
+                expanded.append(member)
+    return expanded
+
+
+def classify_unusable_training_allele(raw_name, use_allele_aliases=True):
+    """Classify why a raw training allele string is dropped during curation.
+
+    Returns ``None`` if ``raw_name`` is a valid sequence-resolved class-I
+    allele (accepted by :func:`normalize_sequence_resolved_allele_name`).
+    Otherwise returns one of:
+
+    - ``"missing"``: null/blank value
+    - ``"serotype"``: ambiguous class-I MHC serotype (e.g. ``HLA-A2``)
+    - ``"coarse_gene"``: gene-level label (e.g. ``RT1-A``, ``H2-K``) or
+      one-field HLA allele group (e.g. ``HLA-A*02``)
+    - ``"coarse_class_or_haplotype"``: species/class/haplotype bucket
+      (e.g. ``HLA class I``, ``ELA-A1``)
+    - ``"class2_or_nonclassical"``: class-II allele/serotype, pseudogene,
+      null/questionable expression allele, or MIC/HFE gene
+    - ``"unparseable"``: not recognized by ``mhcgnomes``
+    """
+    if raw_name is None or (isinstance(raw_name, float) and numpy.isnan(raw_name)):
+        return "missing"
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return "missing"
+
+    try:
+        normalize_sequence_resolved_allele_name(raw_name)
+        return None
+    except ValueError:
+        pass
+
+    parsed_class1 = parse(
+        raw_name,
+        only_class1=True,
+        use_allele_aliases=use_allele_aliases,
+        infer_class2_pairing=False,
+        collapse_singleton_haplotypes=True,
+        collapse_singleton_serotypes=True,
+        raise_on_error=False,
+    )
+    if isinstance(parsed_class1, Serotype):
+        return "serotype"
+    if isinstance(parsed_class1, Gene):
+        return "coarse_gene"
+    if isinstance(parsed_class1, (Allele, AlleleWithoutGene)):
+        # A class-I allele rejected by normalize_sequence_resolved_allele_name
+        # is either excluded (MIC/HFE/pseudogene/null/questionable) or a
+        # one-field HLA group lacking protein-level resolution.
+        if _parse_class1_allele(
+            raw_name, raise_on_error=False, use_allele_aliases=use_allele_aliases
+        ) is None:
+            return "class2_or_nonclassical"
+        return "coarse_gene"
+    if isinstance(parsed_class1, (MhcClass, Haplotype, Species)):
+        return "coarse_class_or_haplotype"
+
+    parsed_any = parse(
+        raw_name,
+        only_class1=False,
+        use_allele_aliases=use_allele_aliases,
+        infer_class2_pairing=False,
+        collapse_singleton_haplotypes=True,
+        collapse_singleton_serotypes=True,
+        raise_on_error=False,
+    )
+    if parsed_any is None:
+        return "unparseable"
+    if isinstance(parsed_any, (MhcClass, Haplotype, Species)):
+        if getattr(parsed_any, "is_class2", False):
+            return "class2_or_nonclassical"
+        return "coarse_class_or_haplotype"
+    if getattr(parsed_any, "is_class2", False):
+        return "class2_or_nonclassical"
+    if isinstance(parsed_any, Serotype):
+        return "class2_or_nonclassical"
+    if isinstance(parsed_any, Gene):
+        return "coarse_gene"
+    return "class2_or_nonclassical"
 
 
 def normalize_class1_genotype(value):

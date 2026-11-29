@@ -48,7 +48,7 @@ import argcomplete
 
 from .completion import is_completing
 from .help import HelpArgumentParser
-from ..cli_args import add_alleles_arg, add_out_arg
+from ..cli_args import add_alleles_arg, add_out_arg, positive_int_arg
 from ..downloads import get_default_class1_presentation_models_dir, get_model_release_dir
 from ..parallelism import add_prediction_parallelism_args
 from ..version import __version__
@@ -105,6 +105,26 @@ input_mod_args.add_argument(
     action="store_true",
     default=False,
     help="Return NaNs for unsupported alleles or peptides instead of raising")
+input_mod_args.add_argument(
+    "--expand-serotypes",
+    action="store_true",
+    default=False,
+    help="Expand class-I MHC serotype queries (e.g. HLA-A2, HLA-B7) into "
+    "their supported member alleles and pool predictions across members.")
+input_mod_args.add_argument(
+    "--max-serotype-members",
+    type=positive_int_arg,
+    metavar="N",
+    default=None,
+    help="Cap the number of expanded member alleles per serotype "
+    "(requires --expand-serotypes).")
+input_mod_args.add_argument(
+    "--serotype-pooling",
+    choices=("min", "mean", "max"),
+    default="min",
+    help="How to pool raw IC50 (nM) affinities across expanded serotype "
+    "members. Default: '%(default)s'. 'mean' and 'max' require "
+    "--expand-serotypes and --affinity-only.")
 
 output_args = parser.add_argument_group(title="Output options")
 add_out_arg(output_args, metavar="OUTPUT.csv", help="Output CSV")
@@ -267,7 +287,17 @@ def _predict_dataframe_chunk(predictor, df, options):
     allele_string_to_alleles = _allele_string_to_alleles(
         df, options["allele_column"])
 
+    serotype_kwargs = {}
+    if options.get("expand_serotypes", False):
+        serotype_kwargs["expand_serotypes"] = True
+        if options.get("max_serotype_members") is not None:
+            serotype_kwargs["max_serotype_members"] = options[
+                "max_serotype_members"]
+
     if options["affinity_only"]:
+        affinity_kwargs = dict(serotype_kwargs)
+        if options.get("affinity_pooling", "min") != "min":
+            affinity_kwargs["affinity_pooling"] = options["affinity_pooling"]
         predictions = predictor.predict_affinity(
             peptides=df[options["peptide_column"]].values,
             alleles=allele_string_to_alleles,
@@ -275,7 +305,8 @@ def _predict_dataframe_chunk(predictor, df, options):
             throw=options["throw"],
             include_affinity_percentile=options[
                 "include_affinity_percentile"],
-            model_kwargs=options["affinity_model_kwargs"])
+            model_kwargs=options["affinity_model_kwargs"],
+            **affinity_kwargs)
     else:
         n_flanks = None
         c_flanks = None
@@ -293,7 +324,8 @@ def _predict_dataframe_chunk(predictor, df, options):
             include_affinity_percentile=options[
                 "include_affinity_percentile"],
             affinity_model_kwargs=options["affinity_model_kwargs"],
-            processing_batch_size=options["processing_batch_size"])
+            processing_batch_size=options["processing_batch_size"],
+            **serotype_kwargs)
 
     predictions = predictions.reset_index(drop=True)
     predictions.index = df.index
@@ -389,6 +421,20 @@ def run(argv=sys.argv[1:]):
             "Specified models are an affinity predictor, which implies "
             "--affinity-only. Specify this argument to silence this warning.")
         args.affinity_only = True
+
+    if args.max_serotype_members is not None and not args.expand_serotypes:
+        parser.error("--max-serotype-members requires --expand-serotypes")
+    if args.serotype_pooling != "min":
+        if not args.expand_serotypes:
+            parser.error(
+                "--serotype-pooling %s requires --expand-serotypes"
+                % args.serotype_pooling
+            )
+        if not args.affinity_only:
+            parser.error(
+                "--serotype-pooling %s requires --affinity-only"
+                % args.serotype_pooling
+            )
 
     if args.input:
         if args.alleles or args.peptides:
@@ -493,6 +539,9 @@ def run(argv=sys.argv[1:]):
             "include_affinity_percentile": not args.no_affinity_percentile,
             "affinity_model_kwargs": affinity_model_kwargs,
             "processing_batch_size": "auto",
+            "expand_serotypes": args.expand_serotypes,
+            "max_serotype_members": args.max_serotype_members,
+            "affinity_pooling": args.serotype_pooling,
         }
         if worker_pool is None:
             # Serial path: no fork will happen, so loading the predictor
@@ -546,10 +595,29 @@ def run(argv=sys.argv[1:]):
             )
 
     # If each query is just for a single allele, the "best_allele" column
-    # is redundant so we remove it.
+    # is redundant so we remove it. When serotype expansion turns a query into
+    # multiple alleles under min-pooling, keep best_allele.
     if not args.always_include_best_allele:
-        if all(len(a) == 1 for a in allele_string_to_alleles.values()):
+        if args.serotype_pooling != "min":
             if "best_allele" in predictions:
+                del predictions["best_allele"]
+        else:
+            if args.expand_serotypes:
+                from ..common import expand_allele_list
+
+                all_monoallelic = all(
+                    len(expand_allele_list(
+                        a,
+                        max_members=args.max_serotype_members,
+                        raise_on_error=False,
+                    )) <= 1
+                    for a in allele_string_to_alleles.values()
+                )
+            else:
+                all_monoallelic = all(
+                    len(a) == 1 for a in allele_string_to_alleles.values()
+                )
+            if all_monoallelic and "best_allele" in predictions:
                 del predictions["best_allele"]
 
     excluded_cols = {"allele", "peptide", "sample_name", "peptide_num"}

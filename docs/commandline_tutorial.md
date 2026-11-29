@@ -95,6 +95,22 @@ For CSV prediction, optional `n_flank` and `c_flank` columns provide source
 protein context for cleavage prediction. See the
 {ref}`command reference <ref-mhcflurry-predict>` for the complete input schema.
 
+### Serotype queries (opt-in)
+
+By default, MHCflurry requires sequence-resolved alleles (such as `HLA-A*02:01`)
+and rejects ambiguous serotype designations (such as `HLA-A2` or `HLA-B7`). To
+expand a class-I serotype into its supported member alleles and pool across
+members, pass `--expand-serotypes` (optionally with `--max-serotype-members N`
+or, with `--affinity-only`, `--serotype-pooling {min,mean,max}`):
+
+```shell
+$ mhcflurry predict --alleles HLA-A2 --peptides SIINFEKL NLVPMVATV --expand-serotypes
+```
+
+In Python, pass `expand_serotypes=True` to `Class1PresentationPredictor.predict`,
+`predict_affinity`, or `predict_sequences`, or call
+`mhcflurry.common.expand_serotype("HLA-A2")` directly.
+
 
 ## Scanning protein sequences for predicted MHC I ligands
 

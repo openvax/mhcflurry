@@ -98,6 +98,20 @@ input_args.add_argument(
     default=False,
     help="Return NaNs for unsupported alleles or peptides instead of raising")
 input_args.add_argument(
+    "--expand-serotypes",
+    action="store_true",
+    default=False,
+    help="Expand class-I MHC serotype queries (e.g. HLA-A2, HLA-B7) into "
+    "their supported member alleles and report the tightest binder across "
+    "members.")
+input_args.add_argument(
+    "--max-serotype-members",
+    type=positive_int_arg,
+    metavar="N",
+    default=None,
+    help="Cap the number of expanded member alleles per serotype "
+    "(requires --expand-serotypes).")
+input_args.add_argument(
     "--chunk-size",
     type=positive_int_arg,
     metavar="N",
@@ -249,6 +263,12 @@ ChunkResult = collections.namedtuple(
 
 def _predict_sequences_chunk_worker(work_item):
     predictor = _load_predictor_for_command(work_item["models_dir"])
+    serotype_kwargs = {}
+    if work_item.get("expand_serotypes", False):
+        serotype_kwargs["expand_serotypes"] = True
+        if work_item.get("max_serotype_members") is not None:
+            serotype_kwargs["max_serotype_members"] = work_item[
+                "max_serotype_members"]
     result_df = predictor.predict_sequences(
         sequences=work_item["sequences"],
         alleles=work_item["alleles"],
@@ -259,7 +279,8 @@ def _predict_sequences_chunk_worker(work_item):
             "include_affinity_percentile"],
         throw=work_item["throw"],
         affinity_model_kwargs=work_item["affinity_model_kwargs"],
-        processing_batch_size=work_item["processing_batch_size"])
+        processing_batch_size=work_item["processing_batch_size"],
+        **serotype_kwargs)
     return ChunkResult(
         chunk_num=work_item["chunk_num"],
         predictions=result_df,
@@ -435,6 +456,11 @@ def _predict_sequence_batch(
     if worker_pool is None:
         if predictor is None:
             predictor = _load_predictor_for_command(models_dir)
+        serotype_kwargs = {}
+        if getattr(args, "expand_serotypes", False):
+            serotype_kwargs["expand_serotypes"] = True
+            if getattr(args, "max_serotype_members", None) is not None:
+                serotype_kwargs["max_serotype_members"] = args.max_serotype_members
         return predictor.predict_sequences(
             sequences=sequences,
             alleles=alleles,
@@ -444,7 +470,8 @@ def _predict_sequence_batch(
             include_affinity_percentile=not args.no_affinity_percentile,
             throw=not args.no_throw,
             affinity_model_kwargs=affinity_model_kwargs,
-            processing_batch_size="auto")
+            processing_batch_size="auto",
+            **serotype_kwargs)
 
     sequence_items = list(sequences.items())
     ranges = chunk_ranges_for_local_parallelism(
@@ -463,6 +490,8 @@ def _predict_sequence_batch(
             "throw": not args.no_throw,
             "affinity_model_kwargs": affinity_model_kwargs,
             "processing_batch_size": "auto",
+            "expand_serotypes": args.expand_serotypes,
+            "max_serotype_members": args.max_serotype_members,
         })
     results = worker_pool.imap_unordered(
         _predict_sequences_chunk_worker, work_items, chunksize=1)
@@ -604,6 +633,9 @@ def run(argv=sys.argv[1:]):
             parser.error(
                 "Specify either an input file or the --sequences argument")
         input_format = None
+
+    if args.max_serotype_members is not None and not args.expand_serotypes:
+        parser.error("--max-serotype-members requires --expand-serotypes")
 
     if args.alleles:
         alleles = {}

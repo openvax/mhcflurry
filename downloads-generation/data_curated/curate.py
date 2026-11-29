@@ -21,19 +21,82 @@ import argparse
 import pandas
 import numpy
 
-from mhcflurry.common import normalize_allele_name
+from mhcflurry.common import (
+    classify_unusable_training_allele,
+    normalize_allele_name,
+    normalize_sequence_resolved_allele_name,
+)
 from mhcflurry.training_provenance import (
     PROVENANCE_COLUMN, annotate_sources, deduplicate_measurements,
 )
 
 
 def normalize_allele_name_or_return_unknown(s):
-    if s is numpy.nan:
+    if s is None or (isinstance(s, float) and numpy.isnan(s)):
         return "UNKNOWN"
     return normalize_allele_name(
         s,
         raise_on_error=False,
         default_value="UNKNOWN")
+
+
+def normalize_training_allele_or_unknown(s):
+    """Normalize a training allele to a sequence-resolved class-I allele.
+
+    Ambiguous serotypes (e.g. ``HLA-A2``), coarse gene/class labels (e.g.
+    ``RT1-A``, ``H2-K``, ``HLA class I``), and one-field HLA groups are
+    intentionally mapped to ``"UNKNOWN"`` and dropped during curation rather
+    than duplicated across member alleles (see openvax/mhcflurry#295).
+    """
+    if s is None or (isinstance(s, float) and numpy.isnan(s)):
+        return "UNKNOWN"
+    try:
+        return normalize_sequence_resolved_allele_name(s)
+    except ValueError:
+        return "UNKNOWN"
+
+
+def summarize_dropped_training_alleles(raw_alleles):
+    """Group dropped training allele values by mhcgnomes drop reason.
+
+    Returns a dict mapping reason string -> ``{"rows": int, "alleles": list[str]}``.
+    """
+    by_reason = {}
+    for value in raw_alleles:
+        reason = classify_unusable_training_allele(value) or "unparseable"
+        entry = by_reason.setdefault(reason, {"rows": 0, "alleles": set()})
+        entry["rows"] += 1
+        entry["alleles"].add(str(value))
+    return {
+        reason: {
+            "rows": info["rows"],
+            "alleles": sorted(info["alleles"]),
+        }
+        for reason, info in sorted(by_reason.items())
+    }
+
+
+def log_dropped_training_alleles(raw_alleles, source_label):
+    """Print a categorized summary of dropped training alleles."""
+    summary = summarize_dropped_training_alleles(raw_alleles)
+    if not summary:
+        return summary
+    total_rows = sum(info["rows"] for info in summary.values())
+    print(
+        "Dropping %d %s rows with non-specific or unusable allele labels:"
+        % (total_rows, source_label)
+    )
+    for reason, info in summary.items():
+        sample = ", ".join(info["alleles"][:25])
+        suffix = (
+            " ... (+%d more)" % (len(info["alleles"]) - 25)
+            if len(info["alleles"]) > 25 else ""
+        )
+        print(
+            "  [%s] %d rows across %d label(s): %s%s"
+            % (reason, info["rows"], len(info["alleles"]), sample, suffix)
+        )
+    return summary
 
 
 parser = argparse.ArgumentParser(usage=__doc__)
@@ -115,9 +178,9 @@ def load_data_kim2014(filename):
     df["measurement_inequality"] = df.inequality
     df["original_allele"] = df.mhc
     df["peptide"] = df.sequence
-    df["allele"] = df.mhc.map(normalize_allele_name_or_return_unknown)
-    print("Dropping un-parseable alleles: %s" % ", ".join(
-        df.loc[df.allele == "UNKNOWN"]["mhc"].unique()))
+    df["allele"] = df.mhc.map(normalize_training_allele_or_unknown)
+    log_dropped_training_alleles(
+        df.loc[df.allele == "UNKNOWN", "mhc"], "kim2014")
     df = df.loc[df.allele != "UNKNOWN"]
 
     print("Loaded kim2014 data: %s" % str(df.shape))
@@ -137,10 +200,9 @@ def load_data_systemhc_atlas(filename, min_probability=0.99):
     df["measurement_type"] = "qualitative"
     df["original_allele"] = df.top_allele
     df["peptide"] = df.search_hit
-    df["allele"] = df.top_allele.map(normalize_allele_name_or_return_unknown)
-
-    print("Dropping un-parseable alleles: %s" % ", ".join(
-        str(x) for x in df.loc[df.allele == "UNKNOWN"]["top_allele"].unique()))
+    df["allele"] = df.top_allele.map(normalize_training_allele_or_unknown)
+    log_dropped_training_alleles(
+        df.loc[df.allele == "UNKNOWN", "top_allele"], "systemhc-atlas")
     df = df.loc[df.allele != "UNKNOWN"]
     print("Systemhc atlas data now: %s" % str(df.shape))
 
@@ -182,22 +244,10 @@ def load_data_iedb(iedb_csv, include_qualitative=True):
         (~iedb_df["Allele Name"].str.contains("CD1"))
     ]
 
-    # Drop insufficiently specific allele names like "HLA-A03":
-    insuffient_mask = (
-        (~iedb_df["Allele Name"].str.upper().str.startswith("H2-")) &
-        (~iedb_df["Allele Name"].str.upper().str.startswith("H-2-")) &
-        (~iedb_df["Allele Name"].str.upper().str.startswith("MAMU")) &
-        (iedb_df["Allele Name"].str.findall("[0-9]").str.len() < 4)
-    )
-    print("Dropping %d records with insufficiently-specific allele names:" %
-        insuffient_mask.sum())
-    print(iedb_df.loc[insuffient_mask]["Allele Name"].value_counts())
-    iedb_df = iedb_df.loc[~insuffient_mask]
-
     iedb_df["allele"] = iedb_df["Allele Name"].map(
-        normalize_allele_name_or_return_unknown)
-    print("Dropping un-parseable alleles: %s" % ", ".join(
-        iedb_df.loc[iedb_df.allele == "UNKNOWN"]["Allele Name"].unique()))
+        normalize_training_allele_or_unknown)
+    log_dropped_training_alleles(
+        iedb_df.loc[iedb_df.allele == "UNKNOWN", "Allele Name"], "iedb")
     iedb_df = iedb_df.loc[iedb_df.allele != "UNKNOWN"]
 
     print("IEDB measurements per allele:\n%s" % iedb_df.allele.value_counts())

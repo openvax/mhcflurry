@@ -8,6 +8,19 @@ and on [GitHub Releases](https://github.com/openvax/mhcflurry/releases).
 
 ## 2.5 series (current)
 
+- **[2.5.21](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.21.md)**:
+  Adds opt-in prediction-time MHC class-I serotype expansion (`#293`) and
+  structured `mhcgnomes`-based training curation drop classification (`#295`):
+  adds `expand_serotype()` and `expand_allele_list()` in `mhcflurry.common`,
+  `--expand-serotypes` / `--max-serotype-members` / `--serotype-pooling`
+  (`min`, `mean`, `max`) in `mhcflurry predict` and `predict-scan` (plus
+  `expand_serotypes=True` and `affinity_pooling` in
+  `Class1PresentationPredictor`), while preserving strict default rejection of
+  ambiguous serotypes with an explicit error hint; replaces legacy string-prefix
+  filtering in `downloads-generation/data_curated/curate.py` with categorized
+  `mhcgnomes` drop logging and documents the intentional drop policy for
+  serotype and coarse gene/class training labels. Zero changes to `2.3.0`
+  weights or default predictions.
 - **[2.5.20](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.20.md)**:
   Completes `100%` (`12/12` alleles, `6,501 / 6,501` rows) recovery of the
   previously dropped specific training alleles in `curated_training_data`
