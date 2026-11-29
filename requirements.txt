@@ -6,7 +6,7 @@ platformdirs
 scikit-learn
 threadpoolctl
 matplotlib
-mhcgnomes>=3.87.2
+mhcgnomes>=3.102.0
 pyyaml
 tqdm
 argcomplete>=3
