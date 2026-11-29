@@ -64,16 +64,42 @@ def verify_trained_allele_parity(
             % (generated_csv, len(bad_lengths), expected_length, bad_lengths[:5])
         )
 
+    training_coverage: dict[str, object] = {}
     if training_data_csv:
         df = pandas.read_csv(training_data_csv, usecols=["allele"])
-        resolver = AlleleKeyResolver(baseline)
+        allele_counts = df["allele"].dropna().astype(str).value_counts()
+        baseline_resolver = AlleleKeyResolver(baseline)
+        generated_resolver = AlleleKeyResolver(generated)
         trained_keys = sorted(
             {
                 resolved
-                for raw in df["allele"].dropna().astype(str).unique()
-                if (resolved := resolver.resolve_to_key(raw)) is not None
+                for raw in allele_counts.index
+                if (resolved := baseline_resolver.resolve_to_key(raw)) is not None
             }
         )
+        baseline_rows = 0
+        generated_rows = 0
+        recovered_alleles: list[str] = []
+        remaining_dropped: list[str] = []
+        for raw, count in allele_counts.items():
+            in_base = baseline_resolver.resolve_to_key(raw) is not None
+            in_gen = generated_resolver.resolve_to_key(raw) is not None
+            if in_base:
+                baseline_rows += int(count)
+            if in_gen:
+                generated_rows += int(count)
+            if not in_base and in_gen:
+                recovered_alleles.append(raw)
+            elif not in_gen:
+                remaining_dropped.append(raw)
+        training_coverage = {
+            "training_rows_total": int(allele_counts.sum()),
+            "training_rows_baseline_covered": baseline_rows,
+            "training_rows_generated_covered": generated_rows,
+            "training_rows_recovered": generated_rows - baseline_rows,
+            "recovered_alleles": recovered_alleles,
+            "remaining_dropped_alleles": remaining_dropped,
+        }
     else:
         trained_keys = sorted(baseline)
 
@@ -100,12 +126,14 @@ def verify_trained_allele_parity(
             "Trained-allele pseudosequence parity check failed: " + "; ".join(details)
         )
 
-    return {
+    result: dict[str, object] = {
         "baseline_alleles": len(baseline),
         "generated_alleles": len(generated),
         "net_added_alleles": len(set(generated) - set(baseline)),
         "trained_alleles_verified": len(trained_keys),
     }
+    result.update(training_coverage)
+    return result
 
 
 def main(argv=None):
@@ -149,6 +177,20 @@ def main(argv=None):
             stats["net_added_alleles"],
         )
     )
+    if "training_rows_total" in stats:
+        print(
+            "Training coverage: %d -> %d / %d rows (+%d recovered across %d newly covered alleles; "
+            "%d remaining unmapped alleles: %s)."
+            % (
+                stats["training_rows_baseline_covered"],
+                stats["training_rows_generated_covered"],
+                stats["training_rows_total"],
+                stats["training_rows_recovered"],
+                len(stats["recovered_alleles"]),
+                len(stats["remaining_dropped_alleles"]),
+                ", ".join(stats["remaining_dropped_alleles"]) or "none",
+            )
+        )
 
 
 if __name__ == "__main__":

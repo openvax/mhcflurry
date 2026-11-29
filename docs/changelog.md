@@ -8,6 +8,15 @@ and on [GitHub Releases](https://github.com/openvax/mhcflurry/releases).
 
 ## 2.5 series (current)
 
+- **[2.5.20](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.20.md)**:
+  Completes `100%` (`12/12` alleles, `6,501 / 6,501` rows) recovery of the
+  previously dropped specific training alleles in `curated_training_data`
+  (`#294`): bumps minimum upstream floors to `mhcgnomes>=3.102.0`
+  (`pirl-unc/mhcgnomes#341`, `#344`) and optional `mhcseqs>=2.28.0`
+  (`pirl-unc/mhcseqs#186`), adds curated training-row recovery reporting to
+  `downloads-generation/allele_sequences/verify_trained_allele_parity.py`, and
+  adds regression coverage in `test/test_pseudosequences.py`. Zero changes to
+  `2.3.0` weights or predictions.
 - **[2.5.19](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.19.md)**:
   Simpler everyday documentation and upgraded scientific negative controls in
   the cross-species whitepaper: adds two plain-English user guides
