@@ -29,6 +29,7 @@ Usage:
       [--repo /path/to/mhcflurry] [--allow-dirty-repo] \
       [--allow-artifact-source-mismatch] [--allow-processing-with-flanks-mismatch] \
       [--training-package-version VERSION] \
+      [--presentation-only] \
       [--date YYYYMMDD] \
       [--assets-dir /path/to/assets] \
       [--dry-run | --package-only | --draft | --publish | --mode MODE]
@@ -41,6 +42,15 @@ Modes:
   --publish   Build assets and upload them to an existing GitHub release. This
               script does not publish a release because publishing also triggers
               package-release workflows.
+
+Single-source packaging:
+  --presentation-only
+              Package and upload ONLY models_class1_presentation.<date>.tar.bz2
+              (skipping duplicate standalone pan-affinity and processing
+              tarballs) and emit downloads.yml alias entries pointing
+              models_class1_pan and models_class1_processing to the embedded
+              components inside models_class1_presentation. Provenance and
+              component weight SHA-256 checks still run before packaging.
 
 Expected run layout:
   <run-dir>/affinity/models.combined
@@ -116,6 +126,7 @@ REPO="${REPO:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 ALLOW_DIRTY_REPO=0
 ALLOW_ARTIFACT_SOURCE_MISMATCH=0
 ALLOW_PROCESSING_WITH_FLANKS_MISMATCH=0
+PRESENTATION_ONLY=0
 TRAINING_PACKAGE_VERSION=
 ASSET_DATE=$(date -u +%Y%m%d)
 MODE=dry-run
@@ -161,6 +172,10 @@ while [ $# -gt 0 ]; do
             ;;
         --allow-processing-with-flanks-mismatch)
             ALLOW_PROCESSING_WITH_FLANKS_MISMATCH=1
+            shift
+            ;;
+        --presentation-only)
+            PRESENTATION_ONLY=1
             shift
             ;;
         --training-package-version)
@@ -315,11 +330,14 @@ note "GitHub release:   $GITHUB_RELEASE"
 note "Run directory:    $RUN_DIR"
 note "Assets directory: $ASSETS_DIR"
 note "Mode:             $MODE"
+note "Packaging:        $( [ "$PRESENTATION_ONLY" = "1" ] && echo "presentation-only (single source)" || echo "full (presentation + standalone components)" )"
 note "Processing:       $PROCESSING_VARIANTS"
 note ""
 note "Assets:"
-note "  $PAN_ASSET"
-note "  $PROCESSING_ASSET"
+if [ "$PRESENTATION_ONLY" != "1" ]; then
+    note "  $PAN_ASSET"
+    note "  $PROCESSING_ASSET"
+fi
 note "  $PRESENTATION_ASSET"
 
 if [ "$MODE" = "dry-run" ]; then
@@ -327,16 +345,25 @@ if [ "$MODE" = "dry-run" ]; then
     note "Dry run only. Commands that would run:"
     note "Selected inference copies are staged before the tar commands below."
     quote_cmd mkdir -p "$ASSETS_DIR"
-    quote_cmd tar --no-xattrs -C "$AFFINITY_DIR" -cjf "$ASSETS_DIR/$PAN_ASSET" models.combined
-    quote_cmd tar --no-xattrs -C "$PROCESSING_DIR" -cjf "$ASSETS_DIR/$PROCESSING_ASSET" \
-        "${PROCESSING_ARCHIVE_DIRS[@]}"
+    if [ "$PRESENTATION_ONLY" != "1" ]; then
+        quote_cmd tar --no-xattrs -C "$AFFINITY_DIR" -cjf "$ASSETS_DIR/$PAN_ASSET" models.combined
+        quote_cmd tar --no-xattrs -C "$PROCESSING_DIR" -cjf "$ASSETS_DIR/$PROCESSING_ASSET" \
+            "${PROCESSING_ARCHIVE_DIRS[@]}"
+    fi
     quote_cmd tar --no-xattrs -C "$PRESENTATION_DIR" -cjf "$ASSETS_DIR/$PRESENTATION_ASSET" models
-    quote_cmd gh release upload "$GITHUB_RELEASE" \
-        "$ASSETS_DIR/$PAN_ASSET" \
-        "$ASSETS_DIR/$PROCESSING_ASSET" \
-        "$ASSETS_DIR/$PRESENTATION_ASSET" \
-        "$ASSETS_DIR/$SHA_FILE" \
-        --clobber
+    if [ "$PRESENTATION_ONLY" = "1" ]; then
+        quote_cmd gh release upload "$GITHUB_RELEASE" \
+            "$ASSETS_DIR/$PRESENTATION_ASSET" \
+            "$ASSETS_DIR/$SHA_FILE" \
+            --clobber
+    else
+        quote_cmd gh release upload "$GITHUB_RELEASE" \
+            "$ASSETS_DIR/$PAN_ASSET" \
+            "$ASSETS_DIR/$PROCESSING_ASSET" \
+            "$ASSETS_DIR/$PRESENTATION_ASSET" \
+            "$ASSETS_DIR/$SHA_FILE" \
+            --clobber
+    fi
     exit 0
 fi
 
@@ -344,27 +371,50 @@ mkdir -p "$ASSETS_DIR"
 printf '%s\n' "$PROVENANCE_JSON" > "$ASSETS_DIR/provenance.json"
 STAGING_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mhcflurry-export.XXXXXX")
 trap 'rm -rf "$STAGING_DIR"' EXIT
-python3 "$SCRIPT_DIR/export_inference_models.py" "$AFFINITY_MODELS" "$STAGING_DIR/affinity/models.combined"
 python3 "$SCRIPT_DIR/export_inference_models.py" "$PRESENTATION_MODELS" "$STAGING_DIR/presentation/models"
-for kind in $PROCESSING_VARIANTS; do
-    python3 "$SCRIPT_DIR/export_inference_models.py" \
-        "$PROCESSING_DIR/models.selected.$kind" "$STAGING_DIR/processing/models.selected.$kind"
-done
-AFFINITY_DIR="$STAGING_DIR/affinity"
-PROCESSING_DIR="$STAGING_DIR/processing"
 PRESENTATION_DIR="$STAGING_DIR/presentation"
-tar --no-xattrs -C "$AFFINITY_DIR" -cjf "$ASSETS_DIR/$PAN_ASSET" models.combined
-tar --no-xattrs -C "$PROCESSING_DIR" -cjf "$ASSETS_DIR/$PROCESSING_ASSET" \
-    "${PROCESSING_ARCHIVE_DIRS[@]}"
 tar --no-xattrs -C "$PRESENTATION_DIR" -cjf "$ASSETS_DIR/$PRESENTATION_ASSET" models
 
-(
-    cd "$ASSETS_DIR"
-    checksum_assets "$PAN_ASSET" "$PROCESSING_ASSET" "$PRESENTATION_ASSET" \
-        > "$SHA_FILE"
-)
+if [ "$PRESENTATION_ONLY" = "1" ]; then
+    (
+        cd "$ASSETS_DIR"
+        checksum_assets "$PRESENTATION_ASSET" > "$SHA_FILE"
+    )
+    cat > "$ASSETS_DIR/$SNIPPET_FILE" <<EOF
+  ${RELEASE}:
+    compatibility-version: 2
+    downloads:
+      - name: models_class1_pan
+        alias_of: models_class1_presentation
+        alias_subdir: models/affinity_predictor
+        default: false
 
-cat > "$ASSETS_DIR/$SNIPPET_FILE" <<EOF
+      - name: models_class1_processing
+        alias_of: models_class1_presentation
+        alias_subdir: models/processing_predictor_with_flanks
+        default: false
+
+      - name: models_class1_presentation
+        url: https://github.com/openvax/mhcflurry/releases/download/${GITHUB_RELEASE}/${PRESENTATION_ASSET}
+        default: true
+EOF
+else
+    python3 "$SCRIPT_DIR/export_inference_models.py" "$AFFINITY_MODELS" "$STAGING_DIR/affinity/models.combined"
+    for kind in $PROCESSING_VARIANTS; do
+        python3 "$SCRIPT_DIR/export_inference_models.py" \
+            "$PROCESSING_DIR/models.selected.$kind" "$STAGING_DIR/processing/models.selected.$kind"
+    done
+    AFFINITY_DIR="$STAGING_DIR/affinity"
+    PROCESSING_DIR="$STAGING_DIR/processing"
+    tar --no-xattrs -C "$AFFINITY_DIR" -cjf "$ASSETS_DIR/$PAN_ASSET" models.combined
+    tar --no-xattrs -C "$PROCESSING_DIR" -cjf "$ASSETS_DIR/$PROCESSING_ASSET" \
+        "${PROCESSING_ARCHIVE_DIRS[@]}"
+    (
+        cd "$ASSETS_DIR"
+        checksum_assets "$PAN_ASSET" "$PROCESSING_ASSET" "$PRESENTATION_ASSET" \
+            > "$SHA_FILE"
+    )
+    cat > "$ASSETS_DIR/$SNIPPET_FILE" <<EOF
   ${RELEASE}:
     compatibility-version: 2
     downloads:
@@ -380,6 +430,7 @@ cat > "$ASSETS_DIR/$SNIPPET_FILE" <<EOF
         url: https://github.com/openvax/mhcflurry/releases/download/${GITHUB_RELEASE}/${PRESENTATION_ASSET}
         default: true
 EOF
+fi
 
 if [ "$MODE" = "package-only" ]; then
     note "Built local release assets in $ASSETS_DIR"
@@ -400,13 +451,21 @@ else
     die "Unsupported mode: $MODE"
 fi
 
-gh release upload "$GITHUB_RELEASE" \
-    "$ASSETS_DIR/$PAN_ASSET" \
-    "$ASSETS_DIR/$PROCESSING_ASSET" \
-    "$ASSETS_DIR/$PRESENTATION_ASSET" \
-    "$ASSETS_DIR/$SHA_FILE" \
-    "$ASSETS_DIR/provenance.json" \
-    --clobber
+if [ "$PRESENTATION_ONLY" = "1" ]; then
+    gh release upload "$GITHUB_RELEASE" \
+        "$ASSETS_DIR/$PRESENTATION_ASSET" \
+        "$ASSETS_DIR/$SHA_FILE" \
+        "$ASSETS_DIR/provenance.json" \
+        --clobber
+else
+    gh release upload "$GITHUB_RELEASE" \
+        "$ASSETS_DIR/$PAN_ASSET" \
+        "$ASSETS_DIR/$PROCESSING_ASSET" \
+        "$ASSETS_DIR/$PRESENTATION_ASSET" \
+        "$ASSETS_DIR/$SHA_FILE" \
+        "$ASSETS_DIR/provenance.json" \
+        --clobber
+fi
 
 note ""
 note "Wrote:"

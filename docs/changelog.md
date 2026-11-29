@@ -8,6 +8,17 @@ and on [GitHub Releases](https://github.com/openvax/mhcflurry/releases).
 
 ## 2.5 series (current)
 
+- **[2.5.23](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.23.md)**:
+  Completes single-source presentation bundle support for future weight
+  releases (`#521`): adds `alias_of` / `alias_subdir` download catalogue
+  resolution in `mhcflurry/downloads.py` and `mhcflurry/cli/downloads_command.py`
+  (deduplicating aliased `fetch` targets to a single presentation install and
+  falling back cleanly when a future release omits standalone pan-affinity or
+  processing bundles), adds `--presentation-only` single-tarball packaging to
+  `scripts/release/deploy_trained_models.sh` (emitting `alias_of` catalogue
+  snippets while retaining full component weight SHA-256 parity checks), and
+  adds end-to-end regression tests in `test/test_single_source_bundle.py`. Zero
+  changes to `2.3.0` weights, `downloads.yml`, or predictions.
 - **[2.5.22](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.22.md)**:
   Hardens remote training orchestration, completion monitoring, and schema-v2
   provenance consumption (`#430`, `#442`, `#446`): adds maintained

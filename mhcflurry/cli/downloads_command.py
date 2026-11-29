@@ -260,12 +260,20 @@ def fetch_subcommand(args):
             ', '.join(invalid_download_names), ', '.join(downloads)))
 
     items_to_fetch = []
+    seen_targets = set()
     for (name, info) in downloads.items():
         default = not args.download_name and info['metadata']['default']
         requested = name in args.download_name or default
         if not requested:
             continue
-        if info['downloaded'] and not force:
+        target_name = info.get("alias_of") or name
+        if target_name != name:
+            qprint(
+                "Download '%s' in release %s is an alias of '%s'."
+                % (name, release, target_name)
+            )
+        target_info = downloads.get(target_name, info)
+        if target_info['downloaded'] and not force:
             if name in args.download_name:
                 qprint(
                     "Download '%s' is already installed at %s "
@@ -273,14 +281,18 @@ def fetch_subcommand(args):
                     % (name, quote(get_path(name, release=release)))
                 )
             continue
-        items_to_fetch.append(name)
+        if target_name not in seen_targets:
+            seen_targets.add(target_name)
+            items_to_fetch.append(target_name)
 
     offline_flag = True if getattr(args, "offline", False) else None
     if items_to_fetch and not args.already_downloaded_dir:
         import datacache
 
         for item in items_to_fetch:
-            for url in get_download_urls(downloads[item]["metadata"]):
+            for url in get_download_urls(
+                downloads[item]["metadata"], release=release
+            ):
                 datacache.require_online(url, offline=offline_flag)
 
     qprint("Fetching %d/%d downloads from release %s" % (
@@ -291,10 +303,13 @@ def fetch_subcommand(args):
 
     items_to_fetch_set = set(items_to_fetch)
     for (item, info) in downloads.items():
-        urls = get_download_urls(info['metadata'])
+        urls = get_download_urls(info['metadata'], release=release)
         url_description = urls[0]
         if len(urls) > 1:
             url_description += " + %d more parts" % (len(urls) - 1)
+        if info.get("alias_of"):
+            url_description = "alias of %s (%s)" % (
+                info["alias_of"], url_description)
 
         qprint(format_string % (
             item,
@@ -342,8 +357,10 @@ def _download_records(release, kind="all", verify_files=False):
             status=status, downloaded=info["downloaded"],
             source_matches=info["up_to_date"],
             path=os.path.abspath(get_path(name, test_exists=False, release=release)),
-            urls=get_download_urls(info["metadata"]),
+            urls=get_download_urls(info["metadata"], release=release),
             default=info["metadata"].get("default", False),
+            alias_of=info.get("alias_of"),
+            alias_subdir=info.get("alias_subdir"),
             layout=info.get("layout"),
             install_status=info.get("install_status"),
             verified=bool(info.get("verified")),

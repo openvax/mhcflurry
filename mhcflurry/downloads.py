@@ -115,9 +115,76 @@ def resolve_release(release=None):
     return release
 
 
-def get_download_urls(metadata):
+_LEGACY_ALIAS_SUBDIR_MAP = {
+    ("models_class1_pan", "models.combined"): "models/affinity_predictor",
+    (
+        "models_class1_processing",
+        "models.selected.with_flanks",
+    ): "models/processing_predictor_with_flanks",
+    (
+        "models_class1_processing",
+        "models.selected.no_flank",
+    ): "models/processing_predictor_without_flanks",
+}
+
+
+def _resolve_alias_target(download_name, release=None, metadata=None):
+    """Resolve ``alias_of`` metadata for a bundle in ``release``.
+
+    Returns ``(target_name, target_metadata, alias_subdir)``. For non-alias
+    entries, returns ``(download_name, metadata, "")``.
+    """
+    effective_release = release or get_current_release()
+    entry = metadata
+    if entry is None and effective_release:
+        entry = _get_catalogue_entry(download_name, effective_release)
+    if not entry or "alias_of" not in entry:
+        return download_name, entry, ""
+
+    visited = {download_name}
+    current_name = download_name
+    current_entry = entry
+    subdirs = []
+    while current_entry and "alias_of" in current_entry:
+        target_name = current_entry["alias_of"]
+        if target_name in visited:
+            raise ValueError(
+                "Circular download alias detected involving %r in release %s."
+                % (download_name, effective_release)
+            )
+        visited.add(target_name)
+        subdir = (current_entry.get("alias_subdir") or "").strip("/")
+        if subdir:
+            subdirs.append(subdir)
+        lookup_release = effective_release or get_downloads_metadata()["current-release"]
+        target_entry = _get_catalogue_entry(target_name, lookup_release)
+        if target_entry is None:
+            raise ValueError(
+                "Download alias %r points to unknown bundle %r in release %s."
+                % (current_name, target_name, lookup_release)
+            )
+        current_name = target_name
+        current_entry = target_entry
+    return current_name, current_entry, "/".join(reversed(subdirs))
+
+
+def get_download_urls(metadata, release=None):
     """Return ordered archive URLs, including every part of split downloads."""
-    return [metadata['url']] if 'url' in metadata else metadata['part_urls']
+    if 'url' in metadata:
+        return [metadata['url']]
+    if 'part_urls' in metadata:
+        return metadata['part_urls']
+    if 'alias_of' in metadata:
+        _, target_entry, _ = _resolve_alias_target(
+            metadata.get('name', metadata['alias_of']),
+            release=release,
+            metadata=metadata,
+        )
+        return get_download_urls(target_entry, release=release)
+    raise ValueError(
+        "Download entry %r must specify 'url', 'part_urls', or 'alias_of'."
+        % (metadata.get("name"),)
+    )
 
 
 def get_download_integrity(metadata):
@@ -218,11 +285,33 @@ def inspect_download(download_name, release=None, *, metadata=None, verify_files
         and ``error``.
     """
     assert "/" not in download_name, "Invalid download: %s" % download_name
+    effective_release = release or get_current_release()
     if metadata is None:
-        effective_release = release or get_current_release()
         metadata = _get_catalogue_entry(download_name, effective_release)
 
-    expected_urls = get_download_urls(metadata) if metadata is not None else None
+    if metadata is not None and "alias_of" in metadata:
+        target_name, target_metadata, alias_subdir = _resolve_alias_target(
+            download_name, release=effective_release, metadata=metadata
+        )
+        result = dict(
+            inspect_download(
+                target_name,
+                release=release,
+                metadata=target_metadata,
+                verify_files=verify_files,
+            )
+        )
+        if alias_subdir and result.get("path"):
+            result["path"] = join(result["path"], alias_subdir)
+        result["alias_of"] = target_name
+        result["alias_subdir"] = alias_subdir
+        return result
+
+    expected_urls = (
+        get_download_urls(metadata, release=effective_release)
+        if metadata is not None
+        else None
+    )
     expected_sha256, expected_size = (
         get_download_integrity(metadata) if metadata is not None else (None, None)
     )
@@ -397,7 +486,24 @@ def install_download(
     else:
         resolved_release = release
 
-    urls = get_download_urls(metadata)
+    if "alias_of" in metadata:
+        target_name, target_metadata, alias_subdir = _resolve_alias_target(
+            download_name, release=resolved_release, metadata=metadata
+        )
+        target_path = install_download(
+            target_name,
+            release=resolved_release,
+            metadata=target_metadata,
+            already_downloaded_dir=already_downloaded_dir,
+            force=force,
+            offline=offline,
+            show_progress=show_progress,
+            timeout=timeout,
+            max_retries=max_retries,
+        )
+        return target_path / alias_subdir if alias_subdir else target_path
+
+    urls = get_download_urls(metadata, release=resolved_release)
     expected_sha256, expected_size = get_download_integrity(metadata)
     has_trusted_checksum = expected_sha256 is not None and expected_size is not None
     sources = _build_archive_sources(
@@ -456,7 +562,7 @@ def get_bundle_versions(name):
     for release, info in get_downloads_metadata()['releases'].items():
         for download in info['downloads']:
             if download['name'] == name:
-                urls = tuple(get_download_urls(download))
+                urls = tuple(get_download_urls(download, release=release))
                 versions.setdefault(urls, []).append(release)
     return [dict(releases=releases, urls=list(urls))
             for urls, releases in versions.items()]
@@ -542,6 +648,17 @@ def get_default_class1_models_dir(test_exists=True):
         return _resolve_default_override_path(
             _MHCFLURRY_DEFAULT_CLASS1_MODELS_DIR, test_exists=test_exists
         )
+    current = get_current_release()
+    if (
+        current
+        and _get_catalogue_entry("models_class1_pan", current) is None
+        and _get_catalogue_entry("models_class1_presentation", current) is not None
+    ):
+        return get_path(
+            "models_class1_presentation",
+            "models/affinity_predictor",
+            test_exists=test_exists,
+        )
     return get_path(
         "models_class1_pan", "models.combined", test_exists=test_exists)
 
@@ -600,6 +717,18 @@ def get_default_class1_processing_models_dir(test_exists=True):
     if _MHCFLURRY_DEFAULT_CLASS1_PROCESSING_MODELS_DIR:
         return _resolve_default_override_path(
             _MHCFLURRY_DEFAULT_CLASS1_PROCESSING_MODELS_DIR,
+            test_exists=test_exists,
+        )
+
+    current = get_current_release()
+    if (
+        current
+        and _get_catalogue_entry("models_class1_processing", current) is None
+        and _get_catalogue_entry("models_class1_presentation", current) is not None
+    ):
+        return get_path(
+            "models_class1_presentation",
+            "models/processing_predictor_with_flanks",
             test_exists=test_exists,
         )
 
@@ -708,6 +837,27 @@ def get_path(download_name, filename='', test_exists=True, release=None):
     string giving local absolute path
     """
     assert '/' not in download_name, "Invalid download: %s" % download_name
+    target_name, _, alias_subdir = _resolve_alias_target(
+        download_name, release=release
+    )
+    if target_name != download_name:
+        normalized_filename = (filename or "").strip("/")
+        if not normalized_filename:
+            mapped_filename = alias_subdir
+        elif (download_name, normalized_filename) in _LEGACY_ALIAS_SUBDIR_MAP:
+            mapped_filename = _LEGACY_ALIAS_SUBDIR_MAP[
+                (download_name, normalized_filename)
+            ]
+        elif alias_subdir:
+            mapped_filename = join(alias_subdir, normalized_filename)
+        else:
+            mapped_filename = normalized_filename
+        return get_path(
+            target_name,
+            mapped_filename,
+            test_exists=test_exists,
+            release=release,
+        )
     base = _resolve_bundle_root(
         download_name, release=release, allow_invalid_managed=not test_exists
     )

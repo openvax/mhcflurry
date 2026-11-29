@@ -175,6 +175,13 @@ Direct deployment packages `no_flank` and `with_flanks` by default. Include
 workflow forwards its exact trained variant set, so stale directories from an
 older run are never packaged merely because they exist.
 
+Pass `--presentation-only` for new single-source weight releases to package and
+upload **only** `models_class1_presentation.<date>.tar.bz2` (eliminating
+duplicate standalone affinity and processing tarballs) and emit `alias_of`
+entries in the generated `downloads.yml` snippet pointing `models_class1_pan`
+and `models_class1_processing` to the presentation bundle's embedded component
+directories. Component weight SHA-256 parity checks still run before packaging.
+
 
 `--mode dry-run` only validates and prints the plan. `--mode package-only`
 builds local archives for loading and prediction checks. Exports include only
