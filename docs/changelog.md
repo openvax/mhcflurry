@@ -8,6 +8,18 @@ and on [GitHub Releases](https://github.com/openvax/mhcflurry/releases).
 
 ## 2.5 series (current)
 
+- **[2.5.22](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.22.md)**:
+  Hardens remote training orchestration, completion monitoring, and schema-v2
+  provenance consumption (`#430`, `#442`, `#446`): adds maintained
+  `validate_provenance_record()` / `provenance_source_commit()` in
+  `scripts/release/validate_release_provenance.py` and safe schema-v2 summaries
+  in `mhcflurry/cli/compare_models.py` supporting both checkout and remote
+  `--artifact-only` provenance; adds `scripts/training/modal_run_monitor.py`
+  with strict UTF-8 status JSON retries (retaining raw malformed bytes and
+  SHA-256 digests), per-event notification deduplication, and idempotent Modal
+  app stop/timeout-resume guards; adds full regression tests in
+  `test/test_release_provenance.py` and `test/test_modal_run_monitor.py`. Zero
+  changes to `2.3.0` weights or predictions.
 - **[2.5.21](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.21.md)**:
   Adds opt-in prediction-time MHC class-I serotype expansion (`#293`) and
   structured `mhcgnomes`-based training curation drop classification (`#295`):
