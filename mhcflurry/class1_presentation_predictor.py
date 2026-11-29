@@ -25,6 +25,7 @@ import sklearn.linear_model
 import tqdm
 
 from .version import __version__
+from .common import AlleleKeyResolver, expand_allele_list
 from .model_provenance import write_info_txt
 from .class1_affinity_predictor import Class1AffinityPredictor
 from .class1_processing_predictor import Class1ProcessingPredictor
@@ -245,6 +246,34 @@ class Class1PresentationPredictor(object):
                 cols += ["presentation_score", "presentation_percentile"]
         return cols
 
+    _VALID_AFFINITY_POOLING = ("min", "mean", "max")
+
+    def _expand_sample_alleles(
+            self,
+            alleles,
+            expand_serotypes=False,
+            max_serotype_members=None,
+            throw=True):
+        """Optionally expand class-I serotypes in a sample->alleles dict."""
+        if not expand_serotypes:
+            return alleles
+        resolver_getter = getattr(
+            self.affinity_predictor, "_allele_key_resolver", None)
+        if callable(resolver_getter):
+            resolver = resolver_getter()
+        else:
+            resolver = AlleleKeyResolver(
+                set(getattr(self.affinity_predictor, "supported_alleles", ())))
+        return {
+            sample_name: expand_allele_list(
+                sample_alleles,
+                supported_alleles=resolver,
+                max_members=max_serotype_members,
+                raise_on_error=throw,
+            )
+            for sample_name, sample_alleles in alleles.items()
+        }
+
     def predict_affinity(
             self,
             peptides,
@@ -253,7 +282,10 @@ class Class1PresentationPredictor(object):
             include_affinity_percentile=True,
             verbose=1,
             throw=True,
-            model_kwargs=None):
+            model_kwargs=None,
+            expand_serotypes=False,
+            max_serotype_members=None,
+            affinity_pooling="min"):
         """
         Predict binding affinities across samples, each with an MHC allele set.
 
@@ -316,11 +348,36 @@ class Class1PresentationPredictor(object):
             peptides, etc.
         model_kwargs : dict, optional
             Keyword arguments forwarded to ``Class1AffinityPredictor.predict``.
+        expand_serotypes : bool, default False
+            If True, expand class-I serotype names (e.g. ``HLA-A2``, ``HLA-B7``)
+            into their supported member alleles before pooling predictions.
+        max_serotype_members : int, optional
+            Optional cap on the number of expanded member alleles per serotype
+            when ``expand_serotypes=True``.
+        affinity_pooling : {"min", "mean", "max"}, default "min"
+            How to pool predicted raw IC50 (nM) affinities across alleles in a
+            sample. ``"min"`` takes the tightest binder and reports its
+            ``best_allele`` and calibrated ``affinity_percentile``. ``"mean"``
+            and ``"max"`` pool raw nM across member alleles, set
+            ``best_allele`` to ``None``, and leave ``affinity_percentile`` as
+            ``NaN`` because single-allele percentile distributions are not
+            directly comparable across alleles.
 
         Returns
         -------
         pandas.DataFrame : predictions
         """
+        if affinity_pooling not in self._VALID_AFFINITY_POOLING:
+            raise ValueError(
+                "Invalid affinity_pooling: %r. Expected one of %s."
+                % (affinity_pooling, ", ".join(self._VALID_AFFINITY_POOLING))
+            )
+        alleles = self._expand_sample_alleles(
+            alleles,
+            expand_serotypes=expand_serotypes,
+            max_serotype_members=max_serotype_members,
+            throw=throw,
+        )
         if model_kwargs is None:
             model_kwargs = {}
         else:
@@ -351,20 +408,29 @@ class Class1PresentationPredictor(object):
                 print("Predicting affinities.", file=sys.stderr)
 
             # Per-allele × per-peptide chunked predict. Track each
-            # sample's best allele as chunks return, so peak host memory
+            # sample's pooled affinity as chunks return, so peak host memory
             # stays bounded by one cartesian chunk instead of materializing
             # the full ``(n_peps, n_unique_alleles)`` matrix.
             n_peps = len(peptides)
             n_all = len(all_alleles)
             allele_chunk = max(1, _PRESENTATION_PREDICT_TARGET_ROWS // max(n_peps, 1))
+            init_value = (
+                numpy.inf if affinity_pooling == "min"
+                else (-numpy.inf if affinity_pooling == "max" else 0.0)
+            )
             best_value_by_sample = {}
+            count_by_sample = {}
             best_allele_by_sample = {}
             best_rank_by_sample = {}
             allele_to_sample_ranks = collections.defaultdict(list)
             for sample_name, sample_alleles in alleles.items():
                 best_value_by_sample[sample_name] = numpy.full(
-                    n_peps, numpy.inf, dtype=numpy.float64,
+                    n_peps, init_value, dtype=numpy.float64,
                 )
+                if affinity_pooling == "mean":
+                    count_by_sample[sample_name] = numpy.zeros(
+                        n_peps, dtype=numpy.int64,
+                    )
                 best_allele_by_sample[sample_name] = numpy.full(
                     n_peps, None, dtype=object,
                 )
@@ -426,25 +492,41 @@ class Class1PresentationPredictor(object):
                             continue
                         for sample_name, rank in sample_ranks:
                             best_value = best_value_by_sample[sample_name]
-                            best_rank = best_rank_by_sample[sample_name]
-                            better = valid & (
-                                (col < best_value) |
-                                ((col == best_value) & (rank < best_rank))
-                            )
-                            if better.any():
-                                best_value[better] = col[better]
-                                best_allele_by_sample[sample_name][better] = allele
-                                best_rank[better] = rank
+                            if affinity_pooling == "min":
+                                best_rank = best_rank_by_sample[sample_name]
+                                better = valid & (
+                                    (col < best_value) |
+                                    ((col == best_value) & (rank < best_rank))
+                                )
+                                if better.any():
+                                    best_value[better] = col[better]
+                                    best_allele_by_sample[sample_name][better] = allele
+                                    best_rank[better] = rank
+                            elif affinity_pooling == "max":
+                                better = valid & (col > best_value)
+                                if better.any():
+                                    best_value[better] = col[better]
+                            else:  # "mean"
+                                best_value[valid] += col[valid]
+                                count_by_sample[sample_name][valid] += 1
 
             dfs = []
             for sample_name in alleles:
                 new_df = df.copy()
                 new_df["sample_name"] = sample_name
-                affinity = numpy.where(
-                    numpy.isfinite(best_value_by_sample[sample_name]),
-                    best_value_by_sample[sample_name],
-                    numpy.nan,
-                )
+                if affinity_pooling == "mean":
+                    counts = count_by_sample[sample_name]
+                    affinity = numpy.where(
+                        counts > 0,
+                        best_value_by_sample[sample_name] / numpy.where(counts > 0, counts, 1),
+                        numpy.nan,
+                    )
+                else:
+                    affinity = numpy.where(
+                        numpy.isfinite(best_value_by_sample[sample_name]),
+                        best_value_by_sample[sample_name],
+                        numpy.nan,
+                    )
                 new_df["affinity"] = affinity
                 new_df["best_allele"] = best_allele_by_sample[sample_name]
                 dfs.append(new_df)
@@ -474,15 +556,21 @@ class Class1PresentationPredictor(object):
 
             for (sample, sub_df) in iterator:
                 sample_peptides = EncodableSequences.create(sub_df.peptide.values)
-                sample_alleles = list(alleles[sample])
+                sample_alleles = list(dict.fromkeys(alleles[sample]))
                 n_peps = len(sample_peptides)
                 n_all = len(sample_alleles)
-                # Per-sample best-affinity / best-allele tracking with
-                # chunked cartesian predicts. Strict ``<`` on update so
-                # the earliest allele in ``sample_alleles`` wins ties
-                # (matches the legacy ``pandas.idxmin`` behavior, which
-                # returns the first column at exact ties).
-                best_value = numpy.full(n_peps, numpy.inf, dtype=numpy.float64)
+                init_value = (
+                    numpy.inf if affinity_pooling == "min"
+                    else (-numpy.inf if affinity_pooling == "max" else 0.0)
+                )
+                # Per-sample pooled affinity tracking with chunked cartesian
+                # predicts. Strict ``<`` on update so the earliest allele in
+                # ``sample_alleles`` wins ties (matches legacy ``idxmin``).
+                best_value = numpy.full(n_peps, init_value, dtype=numpy.float64)
+                counts = (
+                    numpy.zeros(n_peps, dtype=numpy.int64)
+                    if affinity_pooling == "mean" else None
+                )
                 best_allele_arr = numpy.full(n_peps, None, dtype=object)
                 allele_chunk = max(
                     1, _PRESENTATION_PREDICT_TARGET_ROWS // max(n_peps, 1),
@@ -521,24 +609,42 @@ class Class1PresentationPredictor(object):
                     for j, allele in enumerate(chunk_alleles):
                         col = chunk_matrix[:, j]
                         valid = ~numpy.isnan(col)
-                        better = valid & (col < best_value)
-                        if better.any():
-                            best_value[better] = col[better]
-                            best_allele_arr[better] = allele
-                affinity_out = numpy.where(
-                    numpy.isfinite(best_value), best_value, numpy.nan,
-                )
+                        if affinity_pooling == "min":
+                            better = valid & (col < best_value)
+                            if better.any():
+                                best_value[better] = col[better]
+                                best_allele_arr[better] = allele
+                        elif affinity_pooling == "max":
+                            better = valid & (col > best_value)
+                            if better.any():
+                                best_value[better] = col[better]
+                        else:  # "mean"
+                            best_value[valid] += col[valid]
+                            counts[valid] += 1
+                if affinity_pooling == "mean":
+                    affinity_out = numpy.where(
+                        counts > 0,
+                        best_value / numpy.where(counts > 0, counts, 1),
+                        numpy.nan,
+                    )
+                else:
+                    affinity_out = numpy.where(
+                        numpy.isfinite(best_value), best_value, numpy.nan,
+                    )
                 df.loc[sub_df.index, "affinity"] = affinity_out
                 df.loc[sub_df.index, "best_allele"] = best_allele_arr
 
             result_df = df
 
         if include_affinity_percentile:
-            result_df["affinity_percentile"] = (
-                self.affinity_predictor.percentile_ranks(
-                    result_df.affinity.values,
-                    alleles=result_df.best_allele.values,
-                    throw=False))
+            if affinity_pooling == "min":
+                result_df["affinity_percentile"] = (
+                    self.affinity_predictor.percentile_ranks(
+                        result_df.affinity.values,
+                        alleles=result_df.best_allele.values,
+                        throw=False))
+            else:
+                result_df["affinity_percentile"] = numpy.nan
 
         return result_df
 
@@ -788,7 +894,9 @@ class Class1PresentationPredictor(object):
             verbose=1,
             throw=True,
             affinity_model_kwargs=None,
-            processing_batch_size=PREDICT_BATCH_SIZE):
+            processing_batch_size=PREDICT_BATCH_SIZE,
+            expand_serotypes=False,
+            max_serotype_members=None):
         """
         Predict presentation scores across a set of peptides.
 
@@ -856,6 +964,13 @@ class Class1PresentationPredictor(object):
             Keyword arguments forwarded to ``Class1AffinityPredictor.predict``.
         processing_batch_size : int or "auto"
             Batch size for antigen processing neural network prediction.
+        expand_serotypes : bool, default False
+            If True, expand class-I serotype names (e.g. ``HLA-A2``, ``HLA-B7``)
+            into their supported member alleles before taking the tightest
+            binder across members.
+        max_serotype_members : int, optional
+            Optional cap on the number of expanded member alleles per serotype
+            when ``expand_serotypes=True``.
 
         Returns
         -------
@@ -915,7 +1030,9 @@ class Class1PresentationPredictor(object):
                 include_affinity_percentile=include_affinity_percentile,
                 verbose=verbose,
                 throw=throw,
-                model_kwargs=affinity_model_kwargs)
+                model_kwargs=affinity_model_kwargs,
+                expand_serotypes=expand_serotypes,
+                max_serotype_members=max_serotype_members)
 
             df["affinity_score"] = from_ic50(df.affinity)
         else:
@@ -1074,7 +1191,9 @@ class Class1PresentationPredictor(object):
             verbose=1,
             throw=True,
             affinity_model_kwargs=None,
-            processing_batch_size=PREDICT_BATCH_SIZE):
+            processing_batch_size=PREDICT_BATCH_SIZE,
+            expand_serotypes=False,
+            max_serotype_members=None):
         """
         Predict presentation across protein sequences.
 
@@ -1142,6 +1261,13 @@ class Class1PresentationPredictor(object):
             Keyword arguments forwarded to ``Class1AffinityPredictor.predict``.
         processing_batch_size : int or "auto"
             Batch size for antigen processing neural network prediction.
+        expand_serotypes : bool, default False
+            If True, expand class-I serotype names (e.g. ``HLA-A2``, ``HLA-B7``)
+            into their supported member alleles before taking the tightest
+            binder across members.
+        max_serotype_members : int, optional
+            Optional cap on the number of expanded member alleles per serotype
+            when ``expand_serotypes=True``.
 
         Returns
         -------
@@ -1263,7 +1389,9 @@ class Class1PresentationPredictor(object):
             verbose=verbose,
             throw=throw,
             affinity_model_kwargs=affinity_model_kwargs,
-            processing_batch_size=processing_batch_size)
+            processing_batch_size=processing_batch_size,
+            expand_serotypes=expand_serotypes,
+            max_serotype_members=max_serotype_members)
 
         sequence_metadata = pandas.DataFrame({
             "sequence_name": result_df.peptide_num.map(
