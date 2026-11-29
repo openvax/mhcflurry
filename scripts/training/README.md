@@ -30,6 +30,9 @@ experiments belong in gitignored `jobs/`.
 - **`launch_pan_allele_training_remote.py`** transports the same stages through
   runplz. Use it directly only when debugging transport; normal remote releases
   should use `scripts/release/retrain_evaluate_deploy.sh`.
+- **`modal_run_monitor.py`** provides maintained UTF-8-strict status JSON
+  polling, per-event notification deduplication, and idempotent Modal app
+  stop/timeout-resume guards for multi-window remote runs.
 
 Affinity, processing, and presentation stages write persistent GPU telemetry.
 Worker packing defaults to workload-aware `auto`; pin a count only for a measured

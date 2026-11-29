@@ -431,6 +431,203 @@ def collect_provenance(
     return result
 
 
+def provenance_source_commit(provenance):
+    """Return ``(schema_mode, git_commit)`` for a schema-v2 provenance dict.
+
+    Supports both checkout provenance (``source.git_commit`` +
+    ``source.tracked_worktree_dirty``) and remote ``--artifact-only``
+    provenance (``source.expected_git_commit``).
+    """
+    if not isinstance(provenance, dict):
+        raise ValueError("Release provenance must be a JSON object")
+    if provenance.get("schema_version") != 2:
+        raise ValueError(
+            "Unsupported release provenance schema_version: %r (expected 2)"
+            % (provenance.get("schema_version"),)
+        )
+    source = provenance.get("source")
+    if not isinstance(source, dict):
+        raise ValueError("Release provenance is missing 'source' object")
+    if "git_commit" in source:
+        commit = (source.get("git_commit") or "").strip()
+        if not commit:
+            raise ValueError("Release provenance source.git_commit is empty")
+        return "checkout", commit
+    if "expected_git_commit" in source:
+        commit = (source.get("expected_git_commit") or "").strip()
+        if not commit:
+            raise ValueError(
+                "Release provenance source.expected_git_commit is empty"
+            )
+        return "artifact_only", commit
+    raise ValueError(
+        "Release provenance source must contain 'git_commit' or "
+        "'expected_git_commit'; got keys: %s" % sorted(source)
+    )
+
+
+def validate_provenance_record(
+        provenance,
+        expected_git_commit=None,
+        expected_workflow_id=None,
+        required_artifacts=("affinity", "presentation"),
+        require_zero_overlap=True,
+        require_clean_source=True,
+        clean_checkout_attestation=None,
+        require_clean_checkout_attestation=False,
+        require_completed_workflow=False,
+        workflow_exit_code=None):
+    """Validate a schema-v2 release provenance record (checkout or artifact-only).
+
+    Provides the maintained consumer check tracked in openvax/mhcflurry#430 so
+    downstream comparison/report assemblers handle both checkout provenance
+    (``source.git_commit`` / ``source.tracked_worktree_dirty``) and remote
+    ``--artifact-only`` provenance (``source.expected_git_commit`` + optional
+    separate clean-checkout attestation) without assuming checkout-only keys.
+    """
+    schema_mode, source_commit = provenance_source_commit(provenance)
+    source = provenance["source"]
+
+    if expected_git_commit:
+        if source_commit != expected_git_commit:
+            raise ValueError(
+                "Provenance source commit '%s' does not match expected '%s'"
+                % (source_commit, expected_git_commit)
+            )
+    pinned_commit = expected_git_commit or source_commit
+
+    if schema_mode == "checkout":
+        if require_clean_source:
+            if "tracked_worktree_dirty" not in source:
+                raise ValueError(
+                    "Checkout provenance is missing source.tracked_worktree_dirty"
+                )
+            if source["tracked_worktree_dirty"]:
+                raise ValueError(
+                    "Checkout provenance reports a dirty tracked worktree"
+                )
+    else:
+        if require_clean_checkout_attestation and clean_checkout_attestation is None:
+            raise ValueError(
+                "Artifact-only provenance requires a clean_checkout_attestation"
+            )
+        if clean_checkout_attestation is not None:
+            if not isinstance(clean_checkout_attestation, dict):
+                raise ValueError("clean_checkout_attestation must be a dict")
+            att_commit = (
+                clean_checkout_attestation.get("git_commit") or ""
+            ).strip()
+            if not att_commit:
+                raise ValueError(
+                    "clean_checkout_attestation is missing git_commit"
+                )
+            if att_commit != pinned_commit:
+                raise ValueError(
+                    "clean_checkout_attestation commit '%s' does not match "
+                    "expected commit '%s'" % (att_commit, pinned_commit)
+                )
+            if require_clean_source and clean_checkout_attestation.get(
+                "tracked_worktree_dirty", True
+            ):
+                raise ValueError(
+                    "clean_checkout_attestation reports a dirty or unverified "
+                    "tracked worktree"
+                )
+
+    record_workflow_id = (provenance.get("workflow_id") or "").strip()
+    if expected_workflow_id and record_workflow_id != expected_workflow_id:
+        raise ValueError(
+            "Provenance workflow_id '%s' does not match expected '%s'"
+            % (record_workflow_id, expected_workflow_id)
+        )
+    pinned_workflow_id = expected_workflow_id or record_workflow_id
+
+    if require_completed_workflow:
+        if workflow_exit_code != 0:
+            raise ValueError(
+                "Workflow did not complete cleanly (exit_code=%r)"
+                % (workflow_exit_code,)
+            )
+
+    artifacts = provenance.get("artifacts")
+    if not isinstance(artifacts, dict) or not artifacts:
+        raise ValueError("Release provenance is missing 'artifacts' entries")
+
+    missing_roles = sorted(
+        role for role in required_artifacts if role not in artifacts
+    )
+    if missing_roles:
+        raise ValueError(
+            "Release provenance is missing required artifact(s): %s"
+            % ", ".join(missing_roles)
+        )
+
+    artifact_commits = set()
+    artifact_workflows = set()
+    for role, item in sorted(artifacts.items()):
+        if not isinstance(item, dict):
+            raise ValueError(
+                "Artifact provenance for '%s' must be an object" % role
+            )
+        art_commit = (item.get("git_commit") or "").strip()
+        art_workflow = (item.get("workflow_id") or "").strip()
+        if not art_commit:
+            raise ValueError(
+                "Artifact '%s' is missing git_commit in provenance" % role
+            )
+        if not art_workflow:
+            raise ValueError(
+                "Artifact '%s' is missing workflow_id in provenance" % role
+            )
+        if art_commit != pinned_commit:
+            raise ValueError(
+                "Artifact '%s' git_commit '%s' does not match pinned commit '%s'"
+                % (role, art_commit, pinned_commit)
+            )
+        if pinned_workflow_id and art_workflow != pinned_workflow_id:
+            raise ValueError(
+                "Artifact '%s' workflow_id '%s' does not match expected '%s'"
+                % (role, art_workflow, pinned_workflow_id)
+            )
+        artifact_commits.add(art_commit)
+        artifact_workflows.add(art_workflow)
+
+    if len(artifact_commits) != 1:
+        raise ValueError(
+            "Artifacts do not agree on git_commit: %s"
+            % ", ".join(sorted(artifact_commits))
+        )
+    if len(artifact_workflows) != 1:
+        raise ValueError(
+            "Artifacts do not agree on workflow_id: %s"
+            % ", ".join(sorted(artifact_workflows))
+        )
+
+    holdout = provenance.get("release_holdout") or {}
+    overlap_rows = holdout.get("overlap_rows") if isinstance(holdout, dict) else None
+    if require_zero_overlap:
+        if not isinstance(overlap_rows, dict) or not overlap_rows:
+            raise ValueError(
+                "Release provenance is missing release_holdout.overlap_rows"
+            )
+        nonzero = {
+            key: value for key, value in overlap_rows.items() if value != 0
+        }
+        if nonzero:
+            raise ValueError(
+                "Release provenance contains non-zero holdout overlap: %s"
+                % nonzero
+            )
+
+    return {
+        "schema_mode": schema_mode,
+        "git_commit": pinned_commit,
+        "workflow_id": next(iter(artifact_workflows)),
+        "artifacts": sorted(artifacts),
+        "overlap_rows": dict(overlap_rows) if isinstance(overlap_rows, dict) else {},
+    }
+
+
 def make_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo")
