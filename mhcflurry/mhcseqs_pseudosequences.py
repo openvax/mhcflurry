@@ -89,6 +89,7 @@ _FRAGMENT_STATUSES = frozenset({
     "short",
     "alpha1_only",
     "alpha2_only",
+    "beta1_only_fallback",
     "fragment_fallback",
 })
 
