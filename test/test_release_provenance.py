@@ -445,3 +445,160 @@ def test_validate_presentation_component_weights_catches_mismatch(tmp_path):
             allow_dirty_repo=True,
             allow_processing_with_flanks_mismatch=True,
         )
+
+
+def test_validate_provenance_record_supports_artifact_only_and_checkout(
+        tmp_path, capsys):
+    """Regression suite for #430: consumer supports both schema-v2 shapes."""
+    from mhcflurry.cli import compare_models
+
+    module = load_module()
+    commit = "034c5da45588ad41b8a576ba23246d171a0c2139"
+    workflow_id = "pr433-full-20260928"
+    write_model_info(tmp_path, PACKAGE_VERSION, commit=commit, workflow_id=workflow_id)
+    write_holdout_proof(tmp_path, overlap=0)
+
+    # 1. Real --artifact-only CLI schema passes.
+    assert module.main([
+        "--artifact-only",
+        "--run-dir", str(tmp_path),
+        "--release", RELEASE_VERSION,
+        "--workflow-id", workflow_id,
+        "--processing-variants", "with_flanks",
+        "--require-artifacts",
+        "--expected-artifact-git-commit", commit,
+        "--expected-artifact-workflow-id", workflow_id,
+    ]) == 0
+    artifact_only_prov = json.loads(capsys.readouterr().out)
+    assert "git_commit" not in artifact_only_prov["source"]
+    assert artifact_only_prov["source"]["expected_git_commit"] == commit
+
+    clean_attestation = {
+        "git_commit": commit,
+        "tracked_worktree_dirty": False,
+    }
+    summary = module.validate_provenance_record(
+        artifact_only_prov,
+        expected_git_commit=commit,
+        expected_workflow_id=workflow_id,
+        required_artifacts=("affinity", "presentation", "processing.with_flanks"),
+        clean_checkout_attestation=clean_attestation,
+        require_clean_checkout_attestation=True,
+        require_completed_workflow=True,
+        workflow_exit_code=0,
+    )
+    assert summary["schema_mode"] == "artifact_only"
+    assert summary["git_commit"] == commit
+    assert summary["workflow_id"] == workflow_id
+
+    # compare_models._side_to_json also handles artifact-only provenance cleanly.
+    (tmp_path / "release_provenance.json").write_text(
+        json.dumps(artifact_only_prov))
+    side_json = compare_models._side_to_json({
+        "letter": "A",
+        "spec": str(tmp_path),
+        "label": "candidate",
+        "paths": {},
+    })
+    assert side_json["release_provenance_summary"] == {
+        "schema_version": 2,
+        "schema_mode": "artifact_only",
+        "git_commit": commit,
+        "tracked_worktree_dirty": None,
+        "workflow_id": workflow_id,
+    }
+
+    # 2. Checkout schema passes.
+    checkout_prov = dict(artifact_only_prov)
+    checkout_prov["source"] = {
+        "package_version": PACKAGE_VERSION,
+        "git_commit": commit,
+        "tracked_worktree_dirty": False,
+    }
+    summary_checkout = module.validate_provenance_record(
+        checkout_prov,
+        expected_git_commit=commit,
+        expected_workflow_id=workflow_id,
+        required_artifacts=("affinity", "presentation", "processing.with_flanks"),
+        require_completed_workflow=True,
+        workflow_exit_code=0,
+    )
+    assert summary_checkout["schema_mode"] == "checkout"
+
+    # 3. Wrong commit fails.
+    with pytest.raises(ValueError, match="does not match expected"):
+        module.validate_provenance_record(
+            artifact_only_prov, expected_git_commit="deadbeef"
+        )
+
+    # 4. Wrong workflow fails.
+    with pytest.raises(ValueError, match="workflow_id"):
+        module.validate_provenance_record(
+            artifact_only_prov,
+            expected_git_commit=commit,
+            expected_workflow_id="other-workflow",
+        )
+
+    # 5. Dirty checkout fails.
+    dirty_checkout = dict(checkout_prov)
+    dirty_checkout["source"] = dict(
+        checkout_prov["source"], tracked_worktree_dirty=True
+    )
+    with pytest.raises(ValueError, match="dirty tracked worktree"):
+        module.validate_provenance_record(
+            dirty_checkout, expected_git_commit=commit
+        )
+
+    # 6. Dirty clean-checkout attestation fails.
+    with pytest.raises(ValueError, match="dirty or unverified"):
+        module.validate_provenance_record(
+            artifact_only_prov,
+            expected_git_commit=commit,
+            clean_checkout_attestation={
+                "git_commit": commit,
+                "tracked_worktree_dirty": True,
+            },
+            require_clean_checkout_attestation=True,
+        )
+
+    # 7. Missing attestation fails when required.
+    with pytest.raises(ValueError, match="requires a clean_checkout_attestation"):
+        module.validate_provenance_record(
+            artifact_only_prov,
+            expected_git_commit=commit,
+            require_clean_checkout_attestation=True,
+        )
+
+    # 8. Missing required artifact component fails.
+    missing_comp = json.loads(json.dumps(artifact_only_prov))
+    del missing_comp["artifacts"]["presentation"]
+    with pytest.raises(ValueError, match="missing required artifact"):
+        module.validate_provenance_record(
+            missing_comp,
+            expected_git_commit=commit,
+            required_artifacts=("affinity", "presentation"),
+        )
+
+    # 9. Artifact commit mismatch fails.
+    bad_art = json.loads(json.dumps(artifact_only_prov))
+    bad_art["artifacts"]["affinity"]["git_commit"] = "other-commit"
+    with pytest.raises(ValueError, match="does not match pinned commit"):
+        module.validate_provenance_record(bad_art, expected_git_commit=commit)
+
+    # 10. Unsuccessful or missing workflow completion fails.
+    for exit_code in (None, 1):
+        with pytest.raises(ValueError, match="did not complete cleanly"):
+            module.validate_provenance_record(
+                artifact_only_prov,
+                expected_git_commit=commit,
+                require_completed_workflow=True,
+                workflow_exit_code=exit_code,
+            )
+
+    # 11. Non-zero training/holdout overlap fails.
+    overlap_prov = json.loads(json.dumps(artifact_only_prov))
+    overlap_prov["release_holdout"]["overlap_rows"]["affinity_overlap_rows"] = 3
+    with pytest.raises(ValueError, match="non-zero holdout overlap"):
+        module.validate_provenance_record(
+            overlap_prov, expected_git_commit=commit
+        )

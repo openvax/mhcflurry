@@ -596,6 +596,30 @@ def _looks_like_processing_dir(path):
     )
 
 
+def _summarize_release_provenance(provenance):
+    """Extract schema-v2 provenance metadata for checkout or artifact-only runs."""
+    if not isinstance(provenance, dict):
+        return None
+    source = provenance.get("source")
+    if not isinstance(source, dict):
+        return None
+    if "git_commit" in source:
+        schema_mode = "checkout"
+        git_commit = source.get("git_commit")
+    elif "expected_git_commit" in source:
+        schema_mode = "artifact_only"
+        git_commit = source.get("expected_git_commit")
+    else:
+        return None
+    return {
+        "schema_version": provenance.get("schema_version"),
+        "schema_mode": schema_mode,
+        "git_commit": git_commit,
+        "tracked_worktree_dirty": source.get("tracked_worktree_dirty"),
+        "workflow_id": provenance.get("workflow_id"),
+    }
+
+
 def _side_to_json(side):
     result = {
         "letter": side["letter"],
@@ -609,7 +633,11 @@ def _side_to_json(side):
             side["spec"]) else None
     if provenance_path and os.path.isfile(provenance_path):
         with open(provenance_path) as fd:
-            result["release_provenance"] = json.load(fd)
+            provenance = json.load(fd)
+        result["release_provenance"] = provenance
+        summary = _summarize_release_provenance(provenance)
+        if summary is not None:
+            result["release_provenance_summary"] = summary
     return result
 
 
