@@ -8,6 +8,18 @@ and on [GitHub Releases](https://github.com/openvax/mhcflurry/releases).
 
 ## 2.5 series (current)
 
+- **[2.5.24](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.24.md)**:
+  Adds the frozen Hitlist training-bundle verification, task-specific adapter,
+  and biological-lineage independence audit layer (`#494`) plus `mhcseqs >= 2.30`
+  fragment-status compatibility (`beta1_only_fallback`): adds
+  `verify_frozen_hitlist_bundle()`, `adapt_affinity_table()`,
+  `adapt_processing_table()`, `adapt_presentation_table()`,
+  `annotate_generated_negatives()`, `freeze_partitions()`,
+  `audit_partition_independence()`, and `run_bundle_preflight()` in
+  `mhcflurry/hitlist_adapter.py`, updates `_FRAGMENT_STATUSES` in
+  `mhcflurry/mhcseqs_pseudosequences.py`, and adds full regression coverage in
+  `test/test_hitlist_adapter.py` and `test/test_pseudosequences.py`. Zero
+  changes to `2.3.0` weights, `downloads.yml`, or default predictions.
 - **[2.5.23](https://github.com/openvax/mhcflurry/blob/master/release-notes/2.5.23.md)**:
   Completes single-source presentation bundle support for future weight
   releases (`#521`): adds `alias_of` / `alias_subdir` download catalogue
