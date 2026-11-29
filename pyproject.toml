@@ -32,7 +32,7 @@ dependencies = [
     "scikit-learn",
     "threadpoolctl",
     "matplotlib",
-    "mhcgnomes>=3.87.2",
+    "mhcgnomes>=3.102.0",
     "numpy>=2,<3",
     "pyyaml",
     "tqdm",
@@ -42,7 +42,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mhcseqs = [
-    "mhcseqs>=2.14.0",
+    "mhcseqs>=2.28.0",
 ]
 
 [project.urls]

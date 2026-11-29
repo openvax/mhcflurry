@@ -841,3 +841,103 @@ def test_accessioned_alleles_flow_through_build_and_predictor():
         predictor.canonicalize_allele_name("TriakisScyllium-UAA*uniprot:O46817")
         == "TriakisScyllium-UAA*uniprot:O46817"
     )
+
+
+def test_issue_294_specific_allele_normalization_and_recovery(tmp_path):
+    """Regression test for #294 (plus mhcgnomes#341/#344 and mhcseqs#186):
+    1. mhcgnomes>=3.102 resolves FLA/Feca on Felis catus and Mamu-B*04 ->
+       Mamu-B*004:01 even under only_class1=True.
+    2. verify_trained_allele_parity reports newly recovered curated rows.
+    3. When mhcseqs>=2.28 is installed, all 12 previously dropped specific
+       training alleles resolve cleanly to 39-aa pseudosequences.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    from mhcflurry.common import canonicalize_allele_series, normalize_allele_name
+
+    # 1. mhcgnomes >= 3.102 alias & prefix fixes under only_class1=True
+    assert normalize_allele_name("FLA-E*018:01") == "FLA-E*018:01"
+    assert normalize_allele_name("FelisCatus-E*018:01") == "FLA-E*018:01"
+    assert normalize_allele_name("Feca-E*018:01") == "FLA-E*018:01"
+    assert normalize_allele_name("Mamu-B*04") == "Mamu-B*004:01"
+    assert normalize_allele_name("Mamu-A*07") == "Mamu-A1*007:01"
+
+    # 2. verify_trained_allele_parity training-row recovery reporting
+    script_path = (
+        Path(__file__).resolve().parent.parent
+        / "downloads-generation"
+        / "allele_sequences"
+        / "verify_trained_allele_parity.py"
+    )
+    spec = importlib.util.spec_from_file_location("verify_trained_allele_parity", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    base_csv = tmp_path / "base.csv"
+    gen_csv = tmp_path / "gen.csv"
+    train_csv = tmp_path / "train.csv"
+    base_csv.write_text(f"allele,sequence\nHLA-A*02:01,{HLA_A0201_EXPECTED_39AA}\n")
+    gen_csv.write_text(
+        f"allele,sequence\n"
+        f"HLA-A*02:01,{HLA_A0201_EXPECTED_39AA}\n"
+        f"FLA-E*018:01,{HLA_A0201_EXPECTED_39AA}\n"
+        f"Mamu-B*004:01,{HLA_A0201_EXPECTED_39AA}\n"
+    )
+    train_csv.write_text(
+        "allele,peptide\n"
+        "HLA-A*02:01,SIINFEKL\n"
+        "FLA-E*018:01,AMANVSTGR\n"
+        "FLA-E*018:01,ATVTNTIGK\n"
+        "Mamu-B*04,QGQYMNTP\n"
+        "RT1-A,AAAAAAAAA\n"
+    )
+    stats = mod.verify_trained_allele_parity(
+        baseline_csv=str(base_csv),
+        generated_csv=str(gen_csv),
+        training_data_csv=str(train_csv),
+        expected_length=39,
+    )
+    assert stats["training_rows_total"] == 5
+    assert stats["training_rows_baseline_covered"] == 1
+    assert stats["training_rows_generated_covered"] == 4
+    assert stats["training_rows_recovered"] == 3
+    assert set(stats["recovered_alleles"]) == {"FLA-E*018:01", "Mamu-B*04"}
+    assert stats["remaining_dropped_alleles"] == ["RT1-A"]
+
+    # 3. Full 12-allele #294 check when optional mhcseqs>=2.28 is installed
+    try:
+        import mhcseqs
+    except ImportError:
+        return
+    all_12 = [
+        "Trvu-UB*01:01",
+        "Mamu-A*07",
+        "Ptal-N*01:01",
+        "SLA-3*02:02",
+        "FLA-E*018:01",
+        "Gaga-BF2*13:01",
+        "Eqca-N*006:02",
+        "SLA-1*03:02",
+        "H2-K*wm7",
+        "SLA-2*01:06",
+        "H2-K*bm8",
+        "Mamu-B*04",
+    ]
+    target_tokens = (
+        "trichosurus", "pteropus", "felis", "gallus", "equus",
+        "macaca mulatta", "sus", "mus musculus",
+    )
+    subset = [
+        r for r in mhcseqs.load_sequences_dict()
+        if str(r.get("mhc_class", "")).upper() == "I"
+        and any(tok in str(r.get("species", "")).lower() for tok in target_tokens)
+        and any(
+            k in str(r.get("two_field_allele", "")) + str(r.get("representative_allele", ""))
+            for k in ("01:01", "007:01", "02:02", "018:01", "004:01", "006:02", "03:02", "wm7", "01:06", "bm8")
+        )
+    ]
+    built = build_pseudosequences_from_mhcseqs(rows=subset, length=39, normalize_alleles=True)
+    resolved = canonicalize_allele_series(all_12, list(built.keys()))
+    missing = [raw for raw, key in zip(all_12, resolved) if key is None or key not in built]
+    assert missing == [], f"Unrecovered #294 alleles: {missing}"
