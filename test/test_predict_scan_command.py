@@ -653,3 +653,21 @@ def test_chunk_size_csv_and_sequences_and_empty_chunks(tmp_path):
     with pytest.raises(SystemExit) as exc:
         predict_scan_command.parser.parse_args(["--chunk-size", "0", "--sequences", "SIINFEKL"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("chunk", [None, 1, 2])
+@pytest.mark.parametrize("file_format", ["csv", "fa"])
+def test_repeated_sequence_ids(tmp_path, chunk, file_format):
+    source = tmp_path / ("input." + file_format)
+    if file_format == "csv":
+        source.write_text("sequence_id,sequence\nrep,AAAAAAAA\nrep,CCCCCCCC\n")
+    else:
+        source.write_text(">rep\nAAAAAAAA\n>rep\nCCCCCCCC\n")
+    out = tmp_path / "scan.csv"
+    args = [str(source), "--results-all", "--peptide-lengths", "8", "--out", str(out)]
+    if chunk:
+        args.extend(["--chunk-size", str(chunk)])
+    predict_scan_command.run(args)
+    result = read_output_csv(out)
+    assert result.sequence_name.tolist() == ["rep", "rep"]
+    assert sorted(result.peptide) == ["AAAAAAAA", "CCCCCCCC"]
