@@ -54,12 +54,21 @@ def test_pool_caps_known_work_before_spawn_and_records_final_decision(tmp_path, 
                      worker_log_dir=str(tmp_path), max_tasks_per_worker=None)
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "40")
     monkeypatch.setattr(worker_pool, "worker_pool_with_gpu_assignments", lambda **kwargs: kwargs)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     launch = worker_pool.worker_pool_with_gpu_assignments_from_args(args, num_work_items=4)
     assert launch["num_jobs"] == 4
     report = json.loads((tmp_path / "sizing-generic.json").read_text())
     assert report["num_jobs"] == launch["num_jobs"]
     assert report["work_items"] == 4
-    assert report["worker_budget_bytes"] == launch["device_memory_budget_bytes"]
+    assert report["worker_budget_bytes"] == launch["device_memory_budget_bytes"] == 36 * GIB
+    assert report["max_workers_per_gpu"] == 12
+    assert report["workers_by_gpu"] == [1] * 4
+    assert launch["worker_budgets_by_gpu"] == [36 * GIB] * 4
+    workers = worker_pool.worker_init_kwargs_for_scheduler(
+        num_jobs=5, num_gpus=4, max_workers_per_gpu=12, device_memory_budget_bytes=18 * GIB,
+        worker_budgets_by_gpu=[18 * GIB] + [36 * GIB] * 3)
+    assert [w["max_workers_per_gpu"] for w in workers] == [2, 1, 1, 1, 2]
+    assert [w["device_memory_budget_bytes"] // GIB for w in workers] == [18, 36, 36, 36, 18]
 
 
 @pytest.mark.parametrize("full_phase,samples,extra,expected", [

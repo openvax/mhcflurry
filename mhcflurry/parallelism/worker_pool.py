@@ -29,6 +29,7 @@ from ..workload_planning import WORKLOAD_GENERIC
 from .planning import (
     cuda_visible_devices_from_env,
     finalize_pool_plan,
+    gpu_worker_counts,
     refine_local_parallelism_from_spawn_context,
     resolve_local_parallelism_args,
 )
@@ -269,6 +270,7 @@ def worker_pool_with_gpu_assignments_from_args(
         max_workers_per_gpu=args.max_workers_per_gpu,
         device_memory_budget_bytes=getattr(
             args, "device_memory_budget_bytes", None),
+        worker_budgets_by_gpu=args.worker_budgets_by_gpu,
         max_tasks_per_worker=args.max_tasks_per_worker,
         worker_log_dir=args.worker_log_dir,
         cpu_threads_per_worker=getattr(
@@ -410,7 +412,8 @@ def worker_pool_with_gpu_assignments(
         start_method=None,
         worker_context_module=None,
         worker_context_data=None,
-        device_memory_budget_bytes=None):
+        device_memory_budget_bytes=None,
+        worker_budgets_by_gpu=None):
     """
     Create a multiprocessing.Pool where each worker uses its own GPU.
 
@@ -473,6 +476,7 @@ def worker_pool_with_gpu_assignments(
         backend=backend,
         max_workers_per_gpu=max_workers_per_gpu,
         device_memory_budget_bytes=device_memory_budget_bytes,
+        worker_budgets_by_gpu=worker_budgets_by_gpu,
         cpu_threads_per_worker=cpu_threads_per_worker,
         cpu_threads_per_worker_was_auto=(
             cpu_threads_per_worker_was_auto
@@ -546,7 +550,8 @@ def worker_init_kwargs_for_scheduler(
         max_workers_per_gpu=1,
         cpu_threads_per_worker=None,
         cpu_threads_per_worker_was_auto=True,
-        device_memory_budget_bytes=None):
+        device_memory_budget_bytes=None,
+        worker_budgets_by_gpu=None):
     """
     Build per-worker init kwargs from the local scheduling configuration.
 
@@ -591,13 +596,14 @@ def worker_init_kwargs_for_scheduler(
     gpu_assignments = list(itertools.chain.from_iterable(
         gpu_device_nums for _ in range(max_workers_per_gpu)))
 
+    counts = gpu_worker_counts(num_jobs, len(gpu_device_nums), max_workers_per_gpu)
     worker_kwargs = []
     for worker_num in range(num_jobs):
         if worker_num < len(gpu_assignments):
             worker_kwargs.append({
                 "backend": "gpu",
                 "gpu_device_nums": [gpu_assignments[worker_num]],
-                "max_workers_per_gpu": max_workers_per_gpu,
+                "max_workers_per_gpu": counts[worker_num % len(counts)],
             })
         else:
             worker_kwargs.append({
@@ -612,10 +618,11 @@ def worker_init_kwargs_for_scheduler(
                 cpu_threads_per_worker_was_auto
             )
     if device_memory_budget_bytes is not None:
-        for kwargs in worker_kwargs:
+        for i, kwargs in enumerate(worker_kwargs):
             if kwargs["backend"] == "gpu":
-                kwargs["device_memory_budget_bytes"] = int(
-                    device_memory_budget_bytes)
+                budget = (device_memory_budget_bytes if worker_budgets_by_gpu is None
+                          else worker_budgets_by_gpu[i % len(counts)])
+                kwargs["device_memory_budget_bytes"] = int(budget)
     return worker_kwargs
 
 

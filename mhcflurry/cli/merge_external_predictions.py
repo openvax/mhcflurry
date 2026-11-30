@@ -11,6 +11,7 @@ from __future__ import annotations
 import bz2
 import fcntl
 import os
+import stat
 import tempfile
 import json
 from pathlib import Path
@@ -85,34 +86,60 @@ def merge_external_prediction_groups(group_specs, out_path):
     out_path = Path(out_path).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     provenance_path = Path("%s.provenance.json" % out_path)
-    with tempfile.TemporaryDirectory(dir=out_path.parent) as temp:
-        staging = Path(temp)
-        staged_csv = staging / "output"
-        staged_json = staging / "provenance"
-        provenance = _write_merged_groups(group_specs, out_path, staged_csv)
-        staged_json.write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+    destinations = (out_path, provenance_path)
+    journal = out_path.with_name("." + out_path.name + ".merge-rollback")
+    directory_fd = os.open(out_path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        with tempfile.TemporaryDirectory(dir=out_path.parent) as temp:
+            staging = Path(temp)
+            if journal.exists():
+                _restore_merge(journal, destinations, staging)
+            staged_csv = staging / "output"
+            staged_json = staging / "provenance"
+            provenance = _write_merged_groups(group_specs, out_path, staged_csv)
+            staged_json.write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
 
-        # Serialize publication by cooperating merges. Keep the previous CSV
-        # available for rollback if replacing the sidecar fails.
-        directory_fd = os.open(out_path.parent, os.O_RDONLY)
-        try:
-            fcntl.flock(directory_fd, fcntl.LOCK_EX)
-            previous = staging / "previous"
-            if out_path.exists():
-                os.link(out_path, previous)
-            staged_csv.replace(out_path)
+            undo = staging / "undo"
+            undo.mkdir()
+            (undo / "destination").write_text(out_path.name)
+            for index, (staged, target) in enumerate(zip((staged_csv, staged_json), destinations)):
+                if target.exists():
+                    staged.chmod(stat.S_IMODE(target.stat().st_mode))
+                    os.link(target, undo / str(index))
+            undo.rename(journal)
             try:
+                # Withdraw the checksum before switching the bytes it describes.
+                provenance_path.unlink(missing_ok=True)
+                staged_csv.replace(out_path)
                 staged_json.replace(provenance_path)
-            except OSError:
-                if previous.exists():
-                    previous.replace(out_path)
-                else:
-                    out_path.unlink()
+                journal.rename(staging / "committed")
+            except BaseException:
+                if journal.exists():
+                    _restore_merge(journal, destinations, staging)
                 raise
-        finally:
-            os.close(directory_fd)
+    finally:
+        os.close(directory_fd)
     provenance["provenance_path"] = str(provenance_path)
     return provenance
+
+
+def _restore_merge(journal, destinations, staging):
+    """Rollback an interrupted writer under the directory lock, even after SIGKILL."""
+    if journal.is_symlink() or (journal / "destination").read_text() != destinations[0].name:
+        raise ValueError("Unrecognized merge recovery directory %s" % journal)
+    destinations[1].unlink(missing_ok=True)
+    for index, target in enumerate(destinations):
+        previous = journal / str(index)
+        if previous.exists():
+            # Keep the backup for another recovery if this process also exits.
+            restore = staging / "restore"
+            os.link(previous, restore)
+            restore.replace(target)
+            restore.unlink(missing_ok=True)  # rename can be a same-inode no-op
+        else:
+            target.unlink(missing_ok=True)
+    journal.rename(tempfile.mkdtemp(dir=staging))
 
 
 def _write_merged_groups(group_specs, out_path, staged_csv):
