@@ -9,6 +9,10 @@
 from __future__ import annotations
 
 import bz2
+import fcntl
+import os
+import stat
+import tempfile
 import json
 from pathlib import Path
 
@@ -79,6 +83,67 @@ def _load_group(predictor, manifest):
 
 def merge_external_prediction_groups(group_specs, out_path):
     """Merge aligned per-predictor group members and return provenance."""
+    out_path = Path(out_path).expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    provenance_path = Path("%s.provenance.json" % out_path)
+    destinations = (out_path, provenance_path)
+    journal = out_path.with_name("." + out_path.name + ".merge-rollback")
+    directory_fd = os.open(out_path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        with tempfile.TemporaryDirectory(dir=out_path.parent) as temp:
+            staging = Path(temp)
+            if journal.exists():
+                _restore_merge(journal, destinations, staging)
+            staged_csv = staging / "output"
+            staged_json = staging / "provenance"
+            provenance = _write_merged_groups(group_specs, out_path, staged_csv)
+            staged_json.write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+
+            undo = staging / "undo"
+            undo.mkdir()
+            (undo / "destination").write_text(out_path.name)
+            for index, (staged, target) in enumerate(zip((staged_csv, staged_json), destinations)):
+                if target.exists():
+                    staged.chmod(stat.S_IMODE(target.stat().st_mode))
+                    os.link(target, undo / str(index))
+            undo.rename(journal)
+            try:
+                # Withdraw the checksum before switching the bytes it describes.
+                provenance_path.unlink(missing_ok=True)
+                staged_csv.replace(out_path)
+                staged_json.replace(provenance_path)
+                journal.rename(staging / "committed")
+            except BaseException:
+                if journal.exists():
+                    _restore_merge(journal, destinations, staging)
+                raise
+    finally:
+        os.close(directory_fd)
+    provenance["provenance_path"] = str(provenance_path)
+    return provenance
+
+
+def _restore_merge(journal, destinations, staging):
+    """Rollback an interrupted writer under the directory lock, even after SIGKILL."""
+    if journal.is_symlink() or (journal / "destination").read_text() != destinations[0].name:
+        raise ValueError("Unrecognized merge recovery directory %s" % journal)
+    destinations[1].unlink(missing_ok=True)
+    for index, target in enumerate(destinations):
+        previous = journal / str(index)
+        if previous.exists():
+            # Keep the backup for another recovery if this process also exits.
+            restore = staging / "restore"
+            os.link(previous, restore)
+            restore.replace(target)
+            restore.unlink(missing_ok=True)  # rename can be a same-inode no-op
+        else:
+            target.unlink(missing_ok=True)
+    journal.rename(tempfile.mkdtemp(dir=staging))
+
+
+def _write_merged_groups(group_specs, out_path, staged_csv):
+    """Validate all groups while streaming their aligned rows to staging."""
     groups = [_parse_group(spec) for spec in group_specs]
     predictor_names = [predictor for predictor, _manifest in groups]
     if len(set(predictor_names)) != len(predictor_names):
@@ -106,13 +171,11 @@ def merge_external_prediction_groups(group_specs, out_path):
         predictor: dict(records)
         for predictor, (_manifest, records) in loaded.items()
     }
-    out_path = Path(out_path).expanduser().resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     opener = bz2.open if out_path.suffix == ".bz2" else open
     input_records = []
     total_rows = 0
     metadata_columns = None
-    with opener(out_path, "wt", newline="") as out_fd:
+    with opener(staged_csv, "wt", newline="") as out_fd:
         for member_index, key in enumerate(expected_keys):
             merged = None
             for predictor in predictor_names:
@@ -180,13 +243,9 @@ def merge_external_prediction_groups(group_specs, out_path):
         "input_members": input_records,
         "output": {
             "path": str(out_path),
-            "sha256": sha256_file(out_path),
+            "sha256": sha256_file(staged_csv),
         },
     }
-    provenance_path = Path("%s.provenance.json" % out_path)
-    provenance_path.write_text(
-        json.dumps(provenance, indent=2, sort_keys=True) + "\n")
-    provenance["provenance_path"] = str(provenance_path)
     return provenance
 
 

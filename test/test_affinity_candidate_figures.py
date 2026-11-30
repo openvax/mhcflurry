@@ -1,6 +1,10 @@
 """Tests for common-cohort affinity candidate figure inputs."""
 
 import json
+import stat
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy
 import pandas
@@ -301,3 +305,79 @@ def test_merge_external_prediction_groups(tmp_path):
     assert provenance["row_count"] == 2
     assert provenance["output"]["sha256"]
     assert (tmp_path / "external.csv.bz2.provenance.json").is_file()
+
+
+def test_failed_merge_preserves_csv_and_provenance(tmp_path):
+    groups = []
+    for name in ("alpha", "beta"):
+        members = ["first.%s.csv" % name, "second.%s.csv" % name]
+        manifest = tmp_path / (name + ".csv")
+        pandas.DataFrame({"filename": members}).to_csv(manifest, index=False)
+        for i, member in enumerate(members):
+            pandas.DataFrame({"row": [i], name: [0.5]}).to_csv(tmp_path / member, index=False)
+        groups.append("%s=%s" % (name, manifest))
+    merge = merge_external_predictions.merge_external_prediction_groups
+    output = tmp_path / "out.csv"
+    sidecar = tmp_path / "out.csv.provenance.json"
+    merge(groups, output)
+    original = output.read_bytes(), sidecar.read_bytes()
+    (tmp_path / "second.beta.csv").write_text("row,beta\n99,0.5\n")
+    with pytest.raises(ValueError, match="not aligned"):
+        merge(groups, output)
+    assert (output.read_bytes(), sidecar.read_bytes()) == original
+
+    fresh = tmp_path / "new.csv"
+    with pytest.raises(ValueError, match="not aligned"):
+        merge(groups, fresh)
+    assert not fresh.exists()
+    assert not (tmp_path / "new.csv.provenance.json").exists()
+
+
+@pytest.mark.parametrize("hard_exit", [False, True])
+def test_merge_recovers_interrupted_publication_and_preserves_modes(tmp_path, monkeypatch, hard_exit):
+    merge = merge_external_predictions.merge_external_prediction_groups
+    manifest = tmp_path / "group.csv"
+    manifest.write_text("filename\nfirst.alpha.csv\n")
+    member = tmp_path / "first.alpha.csv"
+    member.write_text("row,alpha\n1,0.5\n")
+    groups = ["alpha=" + str(manifest)]
+    output = tmp_path / "out.csv"
+    sidecar = output.with_suffix(".csv.provenance.json")
+    merge(groups, output)
+    for path in (output, sidecar):
+        path.chmod(0o600)
+    original = output.read_bytes(), sidecar.read_bytes()
+    member.write_text("row,alpha\n1,0.75\n")
+    if hard_exit:
+        script = """
+import os, sys
+from pathlib import Path
+from mhcflurry.cli.merge_external_predictions import merge_external_prediction_groups
+replace = Path.replace
+def crash(path, target):
+    if path.name == "provenance":
+        os._exit(47)
+    return replace(path, target)
+Path.replace = crash
+merge_external_prediction_groups([sys.argv[1]], sys.argv[2])
+"""
+        result = subprocess.run([sys.executable, "-c", script, groups[0], str(output)])
+        assert result.returncode == 47
+        assert not sidecar.exists()
+        with pytest.raises(ValueError, match="Invalid --group"):
+            merge(["bad=missing"], output)
+    else:
+        replace = Path.replace
+
+        def interrupt(path, target):
+            if path.name == "provenance":
+                raise KeyboardInterrupt
+            return replace(path, target)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                merge(groups, output)
+    assert (output.read_bytes(), sidecar.read_bytes()) == original
+    merge(groups, output)
+    assert output.read_bytes() != original[0]
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (output, sidecar)] == [0o600, 0o600]
