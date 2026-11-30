@@ -1,4 +1,5 @@
-# Release training recipe
+(release-training-recipe)=
+# How the 2.3.0 models were trained
 
 The 2.3.0 weights use the `final-2.3.0-candidate-v2` recipe identifier and the
 `current` data vintage: the curated 2023 affinity snapshot plus the configured

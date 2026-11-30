@@ -13,33 +13,14 @@ current shell. Run `./lint.sh` for lint and use {doc}`testing` to choose a focus
 or full pytest command. Contribution and pull-request expectations are in
 [CONTRIBUTING.md](https://github.com/openvax/mhcflurry/blob/master/CONTRIBUTING.md).
 
-## Private APIs and fallback cleanup
+(private-apis-and-fallback-cleanup)=
+## Sharing helpers across modules
 
-MHCflurry should keep internal helpers movable. Tests and sibling modules should
-not pin underscore-prefixed functions unless the helper is truly private to the
-same module.
-
-1. Promote shared helpers before cross-module use.
-   If a helper is imported by another module or tested directly, give it a
-   public name in its owner module and document the contract in one sentence.
-
-2. Test owner modules, not compatibility facades.
-   Tests for moved helpers should import the helper module directly. Compatibility
-   shim tests should cover public behavior only: old imports still expose the
-   documented entry point and produce the same result.
-
-3. Make fallback paths observable.
-   Fallbacks for missing optional tools or hardware probes may return a safe
-   default. Fallbacks caused by import errors, bad local refactors, or invalid
-   user configuration should fail loudly instead of being caught by broad
-   `except Exception` blocks.
-
-4. Keep compatibility shims thin.
-   Old module paths may re-export public entry points and delegate unknown
-   attributes, but they should not replace `sys.modules` or assert identity with
-   the new implementation module.
-
-5. Track remaining private test hooks.
-   The remaining direct private imports in tests should be triaged into:
-   public helper, same-module implementation detail tested through behavior, or
-   compatibility shim slated for removal after the 2.3 release line stabilizes.
+- Give a helper a public name and a one-sentence contract when another module
+  needs it. Test it through the module that owns it.
+- For an old import path, keep a thin re-export and test the documented entry
+  point. Avoid replacing `sys.modules` or requiring two modules to be identical.
+- A missing optional tool or hardware probe can use a documented fallback.
+  Let invalid settings and broken imports raise an error that identifies the cause.
+- When a test imports a private helper, decide whether it needs a public name
+  or whether an existing public call can exercise the same behavior.

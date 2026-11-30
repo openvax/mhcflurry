@@ -1,24 +1,29 @@
-# Maintainer workflows
-
-## Contributing and verification
-
-- Read the [contribution guide](https://github.com/openvax/mhcflurry/blob/master/CONTRIBUTING.md)
-  before opening a pull request.
-- Use {doc}`testing` for the fast local loop and full verification commands.
-- Use {doc}`development` for internal API and compatibility-shim conventions.
-- Use {doc}`orchestrator` when changing worker processes, hardware planning, or
-  training data residency, and {doc}`auto_sizing_audit` for the planner's
-  resource-sizing invariants.
+(maintainer-workflows)=
+# Maintainer guides
 
 ## Where to start a change
 
-- For a prediction change, run the released and candidate code on the same weights and inputs. Start with `test/test_torch_baseline_regression.py`. For an intended score change, report held-out results.
-- For a training failure, reproduce one fold through the affected CLI command. For worker counts or memory, read the run’s `sizing-<workload>.json` first. It records what the probe measured and what the pool launched.
-- For a retrain, pin the data, folds, and recipe so the comparison answers one question. The [roadmap](https://github.com/openvax/mhcflurry/issues/287) tracks 2.x retrains and proposals for new 3.x models.
+**Prediction results changed.** Run the released and candidate code on the same
+weights and inputs. Start with the [prediction regression tests][baseline].
+For an intended score change, compare the two versions on held-out data.
+
+**A training run failed.** Reproduce one fold with the same training command.
+For unexpected worker counts or memory use, open the run’s
+`sizing-<workload>.json`. See {ref}`sizing-launch-report` for the fields to check.
+
+**Planning a retrain?** Pin the data, folds, and recipe, then change one of
+them. The [roadmap](https://github.com/openvax/mhcflurry/issues/287) tracks
+2.x retrains and proposals for new 3.x models.
+
+(contributing-and-verification)=
+## Working on the code
+
+Start with the [contribution guide](https://github.com/openvax/mhcflurry/blob/master/CONTRIBUTING.md).
+Use {doc}`testing` to choose a test suite and {doc}`development` for shared
+helpers and compatibility shims. See {doc}`orchestrator` for training workers
+and {doc}`auto_sizing_audit` for GPU memory and worker counts.
 
 ## Training and model releases
-
-Maintained operational documentation lives next to the scripts it describes:
 
 - [Training pipeline](https://github.com/openvax/mhcflurry/tree/master/scripts/training)
 - [Release, synchronization, and deployment](https://github.com/openvax/mhcflurry/tree/master/scripts/release)
@@ -30,7 +35,7 @@ Maintained operational documentation lives next to the scripts it describes:
   clean checkout. A new fit need not reproduce the original training
   trajectory.
 
-The public release entry point is:
+To see the options for a model release, run:
 
 ```shell
 mhcflurry train pan-allele-release --help
@@ -40,10 +45,6 @@ It coordinates training, evaluation, plots, remote artifact synchronization,
 and optional deployment. Deployment is never enabled by default.
 
 ## Training internals
-
-These pages specify current behavior of the training and evaluation pipeline.
-Read {doc}`release_training_recipe` first for the component definitions the
-others reference.
 
 - {doc}`affinity_dual_checkpoint_workflow` covers `--save-all-checkpoints` and
   comparing terminal against minimum-validation-loss weights.
@@ -74,8 +75,7 @@ saved_candidate_evaluation
 
 ## Experiment notes
 
-Controlled-experiment write-ups (cleavage-boundary models, kernel-width sweeps,
-the processing hyperparameter campaign, and the historical public-data replay)
-are kept as working notes in the repository's
-[notes directory](https://github.com/openvax/mhcflurry/tree/master/notes), outside the
-published docs.
+The [experiment notes](https://github.com/openvax/mhcflurry/tree/master/notes) cover
+cleavage-boundary models, kernel widths, processing settings, and the public-data replay.
+
+[baseline]: https://github.com/openvax/mhcflurry/blob/master/test/test_torch_baseline_regression.py
