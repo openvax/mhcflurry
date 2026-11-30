@@ -671,3 +671,13 @@ def test_repeated_sequence_ids(tmp_path, chunk, file_format):
     result = read_output_csv(out)
     assert result.sequence_name.tolist() == ["rep", "rep"]
     assert sorted(result.peptide) == ["AAAAAAAA", "CCCCCCCC"]
+
+
+@pytest.mark.parametrize("suffix", [".gz", ".bz2"])
+def test_chunked_scan_compresses_csv(tmp_path, suffix):
+    out = tmp_path / ("scan.csv" + suffix)
+    predict_scan_command.run([
+        "--sequences", "AAAAAAAA", "CCCCCCCC", "--results-all",
+        "--peptide-lengths", "8", "--chunk-size", "1", "--out", str(out),
+    ])
+    assert read_output_csv(out).peptide.tolist() == ["AAAAAAAA", "CCCCCCCC"]
