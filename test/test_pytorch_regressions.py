@@ -447,6 +447,29 @@ def test_prediction_batch_sizing_rejects_unsafe_inputs(
             torch.device("cpu"), **kwargs)
 
 
+def test_scoring_reset_preserves_training_allocator_peak(monkeypatch):
+    peak = {"bytes": 5000}
+    device = torch.device("cuda", 0)
+    token = {"cuda_device": 0}
+    monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda dev: peak["bytes"])
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda dev: peak["bytes"] - 100)
+    monkeypatch.setattr(torch.cuda, "reset_peak_memory_stats", lambda dev: peak.update(bytes=2000))
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda dev: None)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda dev: 2000)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda dev: (9000, 12000))
+    monkeypatch.setattr(pytorch_sizing, "cuda_process_memory_bytes", lambda: 3000)
+    monkeypatch.delenv(pytorch_sizing.CUDA_FREE_BEFORE_CONTEXT_ENV, raising=False)
+    mark = pytorch_sizing.RESOURCE_PROBE_ACTIVE.set(token)
+    try:
+        pytorch_sizing._reset_calibration_peaks(device)
+        report = pytorch_sizing.end_peak_memory_measurement(token)
+    finally:
+        pytorch_sizing.RESOURCE_PROBE_ACTIVE.reset(mark)
+    assert report["cuda_peak_allocated_bytes"] == 4900
+    assert report["cuda_peak_reserved_bytes"] == 5000
+    assert report["cuda_process_peak_estimate_bytes"] == 6000
+
+
 def test_cpu_worker_budget_honors_explicit_launch_cap(monkeypatch):
     monkeypatch.setenv("MHCFLURRY_DEVICE_MEMORY_BUDGET_BYTES", "1024")
     budget = pytorch_sizing.device_memory_budget(torch.device("cpu"))

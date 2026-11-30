@@ -272,10 +272,6 @@ def test_resource_probe_key_includes_memory_shaping_hyperparameters():
     larger_batch = {"layer_sizes": [16], "minibatch_size": 1024}
 
     assert (
-        torch_compile._arch_compile_key(base)
-        == torch_compile._arch_compile_key(larger_batch)
-    )
-    assert (
         torch_compile._resource_probe_key(base)
         != torch_compile._resource_probe_key(larger_batch)
     )

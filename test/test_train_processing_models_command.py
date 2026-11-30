@@ -203,7 +203,7 @@ def test_processing_worker_estimate_uses_data_and_architecture(tmp_path):
     ))
 
     assert estimate is not None
-    assert estimate >= 4.0
+    assert estimate > 0
 
 
 def test_processing_worker_estimate_leaves_validation_to_live_budget(
@@ -247,7 +247,7 @@ def test_processing_worker_estimate_leaves_validation_to_live_budget(
     # Auto validation sizes itself later from live free VRAM, so an explicit
     # validation batch no longer changes launch-time worker concurrency.
     assert automatic == explicitly_capped
-    assert 5.2 <= automatic < 5.21
+    assert 2.6 <= automatic < 2.61
 
 
 def test_release_unused_torch_memory_collects_before_empty_cache(monkeypatch):
@@ -295,61 +295,26 @@ def test_release_unused_torch_memory_uses_mps_without_cuda(monkeypatch):
     assert events == ["gc.collect", "torch.mps.empty_cache"]
 
 
-def test_resource_probe_releases_model_between_architectures(monkeypatch):
-    """Processing probes share the same explicit task-boundary cleanup."""
-    created = []
-    cleanup_calls = []
+def test_processing_probe_runs_validation_and_postfit_scoring(tmp_path):
+    import pandas
 
-    class FakeNetwork:
-        hyperparameter_defaults = SimpleNamespace(
-            subselect=lambda values: dict(values))
-
-        def __init__(self, **_kwargs):
-            self._network = object()
-            created.append(self)
-
-        def fit(self, **_kwargs):
-            return None
-
-    monkeypatch.setattr(
-        processing_command, "Class1ProcessingNeuralNetwork", FakeNetwork)
-    monkeypatch.setattr(
-        processing_command,
-        "begin_peak_memory_measurement",
-        lambda: object(),
+    rows = pandas.DataFrame({
+        "peptide": ["AAAAAAAA", "CCCCCCCC"] * 10, "n_flank": "G", "c_flank": "A",
+        "sample_id": ["s1"] * 16 + ["s2"] * 4, "hit": [0, 1] * 10,
+    })
+    data = {"train_data": rows, "folds_df": pandas.DataFrame({"fold_0": rows.index < 16}),
+            "seed": 7}
+    report = processing_command.train_model(
+        work_item_name="probe", work_item_num=0, num_work_items=1,
+        architecture_num=0, num_architectures=1, fold_num=0, num_folds=1,
+        replicate_num=0, num_replicates=1,
+        hyperparameters={"max_epochs": 5, "minibatch_size": 2, "validation_split": 0.25},
+        verbose=0, progress_print_interval=None, predictor=None, save_to=None,
+        resource_probe_only=True, constant_data=data,
     )
-    monkeypatch.setattr(
-        processing_command,
-        "end_peak_memory_measurement",
-        lambda _token: {},
-    )
-    monkeypatch.setattr(
-        processing_command,
-        "release_unused_torch_memory",
-        lambda: cleanup_calls.append("cleanup"),
-    )
-    constant_data = {
-        "train_data": pandas.DataFrame({
-            "peptide": ["SIINFEKL"],
-            "n_flank": ["A"],
-            "c_flank": ["C"],
-            "hit": [1],
-        }),
-        "folds_df": pandas.DataFrame({"fold_0": [True]}),
-    }
-    hyperparameters = {
-        "minibatch_size": 1,
-        "validation_split": 0.1,
-    }
-
-    for _ in range(2):
-        processing_command._run_resource_probe(
-            hyperparameters, fold_num=0, constant_data=constant_data)
-
-    assert cleanup_calls == ["cleanup", "cleanup"]
-    assert all(model._network is None for model in created)
-
-
+    assert report["full_phase"] and report["fits"][0]["validated"]
+    assert report["fits"][0]["validation_rows"] == 4
+    assert report["fits"][0]["optimizer_steps"] == [1]
 
 
 def Xtest_run_parallel():

@@ -27,7 +27,7 @@ from . import amino_acid
 from .hyperparameters import HyperparameterDefaults
 from .class1_training import torch_from_numpy, validation_split_counts
 from .keras_optimizers import create_optimizer
-from .pytorch_sizing import DEFAULT_PREDICT_BATCH_SIZE, env_workers_per_gpu
+from .pytorch_sizing import DEFAULT_PREDICT_BATCH_SIZE, RESOURCE_PROBE_ACTIVE, env_workers_per_gpu
 from .pytorch_layers import KerasBatchNorm1d, get_activation
 from .flanking_encoding import FlankingEncoding
 from .common import get_pytorch_device
@@ -1205,7 +1205,8 @@ class Class1ProcessingNeuralNetwork(object):
             train_loss_sum = torch.zeros((), device=device)
             train_loss_count = 0
 
-            for batch_start in range(0, n_train, batch_size):
+            train_rows = min(n_train, batch_size) if RESOURCE_PROBE_ACTIVE.get() else n_train
+            for batch_start in range(0, train_rows, batch_size):
                 batch_idx = shuffled_train[batch_start:batch_start + batch_size]
 
                 seq_batch = seq_dev.index_select(0, batch_idx)

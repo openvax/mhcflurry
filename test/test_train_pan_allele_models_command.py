@@ -20,7 +20,6 @@ import shutil
 import tempfile
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import numpy
 import pandas
@@ -104,6 +103,38 @@ KLGGALQAK,300.0,350.0
 """.strip()
 
 
+def test_resource_probe_exercises_streaming_fit_and_validation(tmp_path):
+    from mhcflurry.pytorch_sizing import RESOURCE_PROBE_ACTIVE
+
+    allele = "HLA-A*01:01"
+    rows = pandas.DataFrame({
+        "peptide": ["AAAAAAAA", "CCCCCCCC", "DDDDDDDD", "EEEEEEEE"] * 4,
+        "allele": allele, "measurement_value": [10., 40., 200., 500.] * 4,
+    })
+    data = {
+        "train_data": rows, "folds_df": pandas.DataFrame({"fold_0": [True] * len(rows)}),
+        "allele_encoding": AlleleEncoding([allele], allele_to_sequence={allele: "A" * 34}),
+        "seed": 7,
+    }
+    pretrain = tmp_path / "pretrain.csv"
+    pretrain.write_text(PRETRAIN_DATA)
+    hp = dict(HYPERPARAMETERS_LIST[0], max_epochs=5, minibatch_size=2, validation_split=0.25)
+    report = train_command.train_model(
+        work_item_name="probe", work_item_num=0, num_work_items=1,
+        architecture_num=0, num_architectures=1, fold_num=0, num_folds=1,
+        replicate_num=0, num_replicates=1, hyperparameters=hp,
+        pretrain_data_filename=str(pretrain), verbose=0, progress_print_interval=None,
+        predictor=None, save_to=str(tmp_path / "production"), resource_probe_only=True,
+        constant_data=data,
+    )
+    assert report["full_phase"]
+    assert [f["phase"] for f in report["fits"]] == ["pretrain", "finetune"]
+    assert all(f["trained"] and f["validated"] for f in report["fits"])
+    assert report["fits"][-1]["validation_rows"] == 4
+    assert not RESOURCE_PROBE_ACTIVE.get() and hp["max_epochs"] == 5
+    assert not (tmp_path / "production").exists()
+
+
 def test_train_parser_accepts_save_all_checkpoints():
     args = train_command.parser.parse_args([
         "--out-models-dir", "models",
@@ -111,65 +142,6 @@ def test_train_parser_accepts_save_all_checkpoints():
         "--save-all-checkpoints",
     ])
     assert args.save_all_checkpoints is True
-
-
-def test_resource_probe_releases_model_between_architectures(monkeypatch):
-    """Sequential probe tasks must not inherit the prior model's VRAM."""
-    created = []
-    cleanup_calls = []
-
-    class FakeNetwork:
-        hyperparameter_defaults = SimpleNamespace(
-            subselect=lambda values: dict(values))
-
-        def __init__(self, **_kwargs):
-            self._network = object()
-            self.alleles_cleared = False
-            created.append(self)
-
-        def fit(self, **_kwargs):
-            return None
-
-        def clear_allele_representations(self):
-            self.alleles_cleared = True
-
-    monkeypatch.setattr(train_command, "Class1NeuralNetwork", FakeNetwork)
-    monkeypatch.setattr(
-        train_command, "_build_train_peptides", lambda _values: object())
-    monkeypatch.setattr(
-        train_command, "AlleleEncoding", lambda *_args, **_kwargs: object())
-    monkeypatch.setattr(
-        train_command, "begin_peak_memory_measurement", lambda: object())
-    monkeypatch.setattr(
-        train_command, "end_peak_memory_measurement", lambda _token: {})
-    monkeypatch.setattr(
-        train_command,
-        "release_unused_torch_memory",
-        lambda: cleanup_calls.append("cleanup"),
-    )
-    constant_data = {
-        "train_data": pandas.DataFrame({
-            "peptide": ["SIINFEKL"],
-            "allele": ["HLA-A*02:01"],
-            "measurement_value": [100.0],
-            "measurement_inequality": ["="],
-        }),
-        "folds_df": pandas.DataFrame({"fold_0": [True]}),
-        "allele_encoding": object(),
-    }
-    hyperparameters = {
-        "minibatch_size": 1,
-        "validation_split": 0.1,
-        "train_data": {},
-    }
-
-    for _ in range(2):
-        train_command._run_resource_probe(
-            hyperparameters, fold_num=0, constant_data=constant_data)
-
-    assert cleanup_calls == ["cleanup", "cleanup"]
-    assert all(model.alleles_cleared for model in created)
-    assert all(model._network is None for model in created)
 
 
 @pytest.mark.parametrize("reuse", [False, True])

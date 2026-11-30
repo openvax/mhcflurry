@@ -31,6 +31,10 @@ from ..memory_budget import (
 )
 from ..workload_planning import (
     HOST_RAM_PER_DATALOADER_CHILD_GB,
+    WORKLOAD_AFFINITY_TRAINING,
+    WORKLOAD_PROCESSING_TRAINING,
+    WORKLOAD_AFFINITY_CALIBRATION,
+    WORKLOAD_PRESENTATION_CALIBRATION,
     WORKLOAD_GENERIC,
     available_or_total_memory_gb,
     capacity_warnings,
@@ -40,18 +44,6 @@ from ..workload_planning import (
     plan_local_parallelism,
     system_memory_info_gb,
 )
-
-
-# Generic per-worker VRAM fallback when a command cannot provide an analytic
-# model/dataset estimate. Workload-aware commands replace it; compile warmup
-# measurements may only raise the estimate. Override remains for expert use.
-_AUTO_MWPG_PER_WORKER_GB_DEFAULT = 4.0
-
-# Fallback free-VRAM estimate per GPU (gigabytes) when ``nvidia-smi`` is not
-# available. This path deliberately does not import torch: local pools use fork
-# on Linux, and touching the CUDA runtime in the parent before forking causes
-# CUDA re-initialization failures in children.
-_AUTO_MWPG_FREE_VRAM_FALLBACK_GB = 16.0
 
 
 # ----- Auto DataLoader prefetch worker count --------------------------------
@@ -280,12 +272,7 @@ def auto_max_workers_per_gpu(
     ``MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB`` and
     ``MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_HARD_CAP``.
 
-    Calibrate's per-worker footprint is dominated by the cached_stages
-    tensor, so the planner passes ``per_worker_gb`` explicitly — the affinity
-    calibration workload profile's ``device_worker_gb`` of 24 GB — overriding
-    the 4 GB train default. When given, the explicit hint wins over the env
-    var. (No env var for it: the workload-specific knowledge belongs in the
-    workload profile, not in a global env.)
+    With unknown free memory or worker footprint, auto uses one worker per GPU.
 
     The result is logged so the chosen value is visible in the worker
     log alongside the reasoning.
@@ -296,7 +283,7 @@ def auto_max_workers_per_gpu(
     if per_worker_gb is None:
         per_worker_gb = env_float(
             "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB",
-            _AUTO_MWPG_PER_WORKER_GB_DEFAULT,
+            0.0,
             bounds=(0.0, None),
         )
     else:
@@ -343,7 +330,7 @@ def auto_max_workers_per_gpu(
     free_vram_gb_used = (
         free_vram_gb
         if free_vram_gb is not None
-        else _AUTO_MWPG_FREE_VRAM_FALLBACK_GB
+        else 0.0
     )
 
     # When ``num_jobs`` is user-explicit (>0) it caps how many workers/GPU
@@ -825,10 +812,16 @@ def finalize_pool_plan(args, work_items=None):
                              0.0, bounds=(0.0, None)) * GIB)
     phases = getattr(args, "phase_envelopes", None)
     if phases is None:
+        # Tensor shapes alone omit the runtime, optimizer and validation peaks.
+        # Only a full-phase report (or an expert density override) can pack fits.
+        unmeasured = plan.workload_name in {
+            WORKLOAD_AFFINITY_TRAINING, WORKLOAD_PROCESSING_TRAINING,
+            WORKLOAD_AFFINITY_CALIBRATION, WORKLOAD_PRESENTATION_CALIBRATION,
+        }
         phases = [PhaseResourceEnvelope(
             plan.workload_name, peak_bytes=peak,
             host_bytes=int(plan.host_worker_gb * GIB),
-            provenance="analytic" if peak else "unknown",
+            provenance="analytic" if peak and not unmeasured else "unknown",
         )]
     host_gb = plan.host_memory_available_gb
     if host_gb is None:
@@ -866,6 +859,11 @@ def finalize_pool_plan(args, work_items=None):
     directory = (os.environ.get("MHCFLURRY_SIZING_DIR")
                  or getattr(args, "out_models_dir", None)
                  or getattr(args, "worker_log_dir", None))
+    if plan.num_jobs:
+        from .torch_compile import hoist_torchinductor_compile_threads
+        hoist_torchinductor_compile_threads(args)
+    if not directory and plan.workload_name.endswith("_calibration"):
+        directory = getattr(args, "models_dir", None)
     if directory:
         write_sizing_decision(directory, plan.workload_name, decision)
     return decision
@@ -990,6 +988,8 @@ def resolve_local_parallelism_args(
     else:
         print("Local workload plan:", plan, file=sys.stderr)
     args._local_parallelism_args_resolved = True
+    if plan.num_jobs == 0 and not getattr(args, "cluster_parallelism", False):
+        finalize_pool_plan(args, dict(plan.hints).get("num_work_items"))
     return args
 
 
@@ -1062,13 +1062,15 @@ def refine_local_parallelism_from_warmup(args, reports):
     gib = float(1 << 30)
     device_values = [
         max(
+            int(report.get("driver_peak_bytes") or 0),
             int(report.get("cuda_process_peak_estimate_bytes") or 0),
             int(report.get("cuda_peak_allocated_bytes") or 0),
             int(report.get("cuda_peak_reserved_bytes") or 0),
         ) / gib
         for report in reports
         if (
-            report.get("cuda_peak_allocated_bytes") is not None
+            report.get("driver_peak_bytes") is not None
+            or report.get("cuda_peak_allocated_bytes") is not None
             or report.get("cuda_peak_reserved_bytes") is not None
             or report.get("cuda_process_peak_estimate_bytes") is not None
         )
@@ -1223,7 +1225,7 @@ def refine_local_parallelism_from_warmup(args, reports):
         )
     else:
         print(
-            "Warmup memory calibration confirmed local parallelism: %s" % (
+            "Concurrency after probe refinement: %s" % (
                 refined,),
             file=sys.stderr,
         )

@@ -58,6 +58,7 @@ def phase_concurrency(phases, *, gpu_count, device_bytes, host_bytes, cpu_count,
     if auto_density and gpu_count and jobs:
         density = min(density, (jobs + gpu_count - 1) // gpu_count)
     return {
+        "schema_version": 1,
         "phases": [asdict(p) for p in phases],
         "gpu_count": gpu_count, "device_bytes": device_bytes,
         "device_reserve_bytes": memory_reserve_bytes(device_bytes or 0),

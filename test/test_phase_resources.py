@@ -69,3 +69,75 @@ def test_pool_caps_known_work_before_spawn_and_records_final_decision(tmp_path, 
         worker_budgets_by_gpu=[18 * GIB] + [36 * GIB] * 3)
     assert [w["max_workers_per_gpu"] for w in workers] == [2, 1, 1, 1, 2]
     assert [w["device_memory_budget_bytes"] // GIB for w in workers] == [18, 36, 36, 36, 18]
+
+
+@pytest.mark.parametrize("full_phase,samples,extra,expected", [
+    (True, 3, {}, "measured"), (False, 3, {}, "unknown"), (True, 0, {}, "unknown"),
+    (True, 1, {"cuda_error": "failed to collect counters"}, "unknown"),
+    (True, 1, {"cuda_peak_reserved_bytes": None}, "unknown"),
+    (True, 3, {"driver_missing_samples": 1}, "unknown"),
+])
+def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase, samples, extra, expected):
+    from mhcflurry.parallelism import planning, torch_compile
+
+    args = Namespace(num_jobs="auto", max_workers_per_gpu="auto", backend="gpu", gpus=1,
+                     max_tasks_per_worker=None, worker_log_dir=str(tmp_path))
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "40")
+    monkeypatch.setenv("MHCFLURRY_SYSTEM_AVAILABLE_RAM_GB", "512")
+    monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "512")
+    monkeypatch.setattr(planning.os, "cpu_count", lambda: 64)
+    planning.resolve_local_parallelism_args(args, workload_name="affinity_training", per_worker_gb=2)
+
+    class ProbePool:
+        def apply(self, func, args):
+            return dict(full_phase=full_phase, driver_samples=samples, driver_peak_bytes=5 * GIB,
+                        cuda_peak_allocated_bytes=GIB, cuda_peak_reserved_bytes=2 * GIB,
+                        cuda_process_peak_estimate_bytes=3 * GIB) | extra
+
+        def close(self):
+            pass
+
+        def join(self):
+            pass
+
+    monkeypatch.setattr(torch_compile, "worker_pool_with_gpu_assignments", lambda **kw: ProbePool())
+    torch_compile.run_single_worker_resource_probe(args, [{"hyperparameters": {}}], lambda: None)
+    result = planning.finalize_pool_plan(args, work_items=24)
+    assert result["phases"][0]["provenance"] == expected
+    assert result["max_workers_per_gpu"] == (6 if expected == "measured" else 1)
+    assert result["probe_reports"][0]["driver_samples"] == samples
+    assert json.loads((tmp_path / "sizing-affinity_training.json").read_text()) == result
+
+
+def test_isolated_driver_reader_preserves_scope(monkeypatch):
+    import torch
+    from mhcflurry.parallelism import training_probe
+
+    readings = iter([None, 99])
+    monkeypatch.setattr(training_probe.pytorch_sizing, "cuda_process_memory_bytes",
+                        lambda: next(readings))
+    calls = []
+
+    def mem_get_info(device):
+        calls.append(device)
+        return (10, 40) if len(calls) == 1 else (15, 40)
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", mem_get_info)
+    scope, read, initial = training_probe._isolated_driver_reader(2)
+    assert (scope, initial, read(), calls) == ("device_upper_bound", 30, 25, [2, 2])
+    scope, _, initial = training_probe._isolated_driver_reader(2)
+    assert (scope, initial) == ("process", 99)
+
+
+def test_isolated_device_reader_rejects_unavailable_memory(monkeypatch):
+    import torch
+    from mhcflurry.parallelism import training_probe
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (50, 40))
+    assert training_probe._device_used_bytes(0) is None
+
+    def unavailable(device):
+        raise RuntimeError("telemetry unavailable")
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", unavailable)
+    assert training_probe._device_used_bytes(0) is None

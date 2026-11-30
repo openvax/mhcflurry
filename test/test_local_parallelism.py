@@ -527,6 +527,7 @@ def test_auto_max_workers_per_gpu_respects_hard_cap(monkeypatch):
 
 def test_auto_max_workers_per_gpu_does_not_import_torch(monkeypatch):
     """Resolving local Pool size must not initialize CUDA in the parent."""
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
     original_import = builtins.__import__
 
@@ -578,6 +579,7 @@ def test_num_workers_per_gpu_from_args_requires_resolved_value():
 
 
 def test_warmup_measurement_can_only_tighten_an_auto_plan(monkeypatch):
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.setenv(
         "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
     monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "512")
@@ -657,6 +659,7 @@ def test_warmup_measurement_never_changes_explicit_concurrency(monkeypatch):
 
 
 def test_spawn_context_memory_tightens_auto_worker_count(monkeypatch):
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.setenv(
         "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
     monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "64")
@@ -903,9 +906,7 @@ def test_resolve_local_parallelism_args_has_no_default_worker_hard_cap(
 ):
     # 80 GB free minus the shared 10% reserve fits 18 complete 4 GB workers.
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
-    monkeypatch.delenv(
-        "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", raising=False
-    )
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.delenv("MHCFLURRY_TORCH_COMPILE", raising=False)
     args = Namespace(
         max_workers_per_gpu="auto",
@@ -922,14 +923,9 @@ def test_resolve_local_parallelism_args_has_no_default_worker_hard_cap(
 def test_auto_max_workers_per_gpu_pins_to_by_jobs_when_num_jobs_explicit(
     monkeypatch,
 ):
-    # Production today passes --num-jobs 16. With 8 GPUs and the new
-    # 4 GB/worker default + 80 GB free, by_vram=13 and hard_cap=4 — but
-    # by_jobs=16//8=2 still wins. This is intentional: explicit num_jobs
-    # is a user contract.
+    # The explicit job count bounds density even with memory to spare.
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
-    monkeypatch.delenv(
-        "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", raising=False
-    )
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     chosen = auto_max_workers_per_gpu(num_jobs=16, num_gpus=8, backend="auto")
     assert chosen == 2
 
@@ -962,9 +958,7 @@ def test_resolve_local_parallelism_args_num_jobs_auto_resolves_to_capacity(
     monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "512")
     monkeypatch.setenv("MHCFLURRY_SYSTEM_AVAILABLE_RAM_GB", "512")
     monkeypatch.setattr(planning.os, "cpu_count", lambda: 256)
-    monkeypatch.delenv(
-        "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", raising=False
-    )
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.delenv("MHCFLURRY_TORCH_COMPILE", raising=False)
     args = Namespace(
         max_workers_per_gpu="auto",
@@ -1148,9 +1142,7 @@ def test_resolve_local_parallelism_args_auto_detects_gpus(monkeypatch):
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
     monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "512")
     monkeypatch.setenv("MHCFLURRY_SYSTEM_AVAILABLE_RAM_GB", "512")
-    monkeypatch.delenv(
-        "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", raising=False
-    )
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_HARD_CAP", "4")
     monkeypatch.setattr(
         planning, "detect_num_cuda_devices_no_torch", lambda: 4)
@@ -1173,6 +1165,7 @@ def test_resolve_local_parallelism_args_counts_cuda_visible_devices(monkeypatch)
     def boom(*args, **kwargs):
         raise AssertionError("nvidia-smi should not be called when masked")
 
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
     monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "512")
@@ -1196,9 +1189,7 @@ def test_resolve_local_parallelism_args_detects_gpus_before_explicit_jobs(
     """Auto MWPG must see auto-detected GPUs before explicit num_jobs is
     capacity-checked; otherwise 16 jobs on 8 GPUs is under-capped to 8."""
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "80")
-    monkeypatch.delenv(
-        "MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", raising=False
-    )
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB", "4")
     monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_HARD_CAP", "4")
     monkeypatch.setattr(
         planning, "detect_num_cuda_devices_no_torch", lambda: 8)

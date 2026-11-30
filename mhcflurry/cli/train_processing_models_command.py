@@ -49,6 +49,7 @@ from ..common import (
     install_sigusr1_stack_trace_handler,
     write_generate_sh,
 )
+from ..parallelism.training_probe import measure_training_item
 from ..parallelism import (
     refine_local_parallelism_from_worker_context,
     resolve_local_parallelism_args,
@@ -72,7 +73,6 @@ tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 # copy-on-write pages instead of receiving a pickled copy.
 WORKER_CONTEXT = {}
 
-_PROCESSING_WORKER_RUNTIME_FLOOR_GB = 2.0
 _PROCESSING_WORKER_SAFETY_FACTOR = 1.3
 
 
@@ -264,29 +264,25 @@ def estimate_processing_worker_gb(args):
             return None
 
         dataset_bytes = row_count * max_sequence_bytes_per_row
-        runtime_bytes = int(_PROCESSING_WORKER_RUNTIME_FLOOR_GB * (1 << 30))
         estimate_gb = (
             (
                 dataset_bytes
                 + max_training_state_bytes
                 + max_training_batch_bytes
-                + runtime_bytes
             )
             * _PROCESSING_WORKER_SAFETY_FACTOR
             / float(1 << 30)
         )
-        estimate_gb = max(estimate_gb, 4.0)
         print(
             "Estimated processing worker VRAM: %.2f GB "
             "(rows=%d, sequence=%.2f GB, training_state=%.2f GB, "
             "train_batch=%.2f GB, "
-            "runtime_floor=%.2f GB, safety=%.1fx)" % (
+            "safety=%.1fx)" % (
                 estimate_gb,
                 row_count,
                 dataset_bytes / float(1 << 30),
                 max_training_state_bytes / float(1 << 30),
                 max_training_batch_bytes / float(1 << 30),
-                _PROCESSING_WORKER_RUNTIME_FLOOR_GB,
                 _PROCESSING_WORKER_SAFETY_FACTOR,
             )
         )
@@ -609,59 +605,6 @@ def _run_compile_warmup(hyperparameters, fold_num, constant_data):
         release_unused_torch_memory()
 
 
-def _run_resource_probe(hyperparameters, fold_num, constant_data):
-    """Measure one full-residency processing fit epoch with validation."""
-    from mhcflurry.flanking_encoding import FlankingEncoding
-
-    df = constant_data["train_data"]
-    folds_df = constant_data["folds_df"]
-    fold_mask = folds_df["fold_%d" % fold_num]
-    train_data = df.loc[fold_mask]
-    if len(train_data) == 0:
-        train_data = df
-
-    hp = Class1ProcessingNeuralNetwork.hyperparameter_defaults.subselect(
-        dict(hyperparameters))
-    hp["max_epochs"] = 1
-    hp["early_stopping"] = False
-    hp["monitor_validation_ranking"] = False
-    hp["checkpoint_metric"] = "val_loss"
-    print(
-        "resource_probe_only (processing): convolutional_filters=%s "
-        "post_dense=%s minibatch=%d rows=%d validation_split=%s" % (
-            hp.get("convolutional_filters"),
-            hp.get("post_convolutional_dense_layer_sizes"),
-            int(hp.get("minibatch_size", 128) or 128),
-            len(train_data),
-            hp.get("validation_split"),
-        )
-    )
-    started = time.time()
-    memory_token = begin_peak_memory_measurement()
-    model = None
-    try:
-        model = Class1ProcessingNeuralNetwork(**hp)
-        model.fit(
-            sequences=FlankingEncoding(
-                peptides=train_data.peptide.values,
-                n_flanks=train_data.n_flank.values,
-                c_flanks=train_data.c_flank.values),
-            targets=train_data.hit.values,
-            seed=0,
-            verbose=0,
-        )
-        report = end_peak_memory_measurement(memory_token)
-        report["elapsed_seconds"] = time.time() - started
-        print("resource_probe_only (processing): completed in %.1f sec: %s" % (
-            report["elapsed_seconds"], report))
-        return report
-    finally:
-        if model is not None:
-            model._network = None
-        model = None
-        release_unused_torch_memory()
-
-
 def train_model(
         work_item_name,
         work_item_num,
@@ -680,12 +623,13 @@ def train_model(
         compile_warmup_only=False,
         constant_data=WORKER_CONTEXT,
         resource_probe_only=False):
+    if resource_probe_only:
+        return measure_training_item(train_model, locals())
+
 
     from sklearn.metrics import roc_auc_score
     from mhcflurry.flanking_encoding import FlankingEncoding
 
-    if resource_probe_only:
-        return _run_resource_probe(hyperparameters, fold_num, constant_data)
     if compile_warmup_only:
         return _run_compile_warmup(hyperparameters, fold_num, constant_data)
 
