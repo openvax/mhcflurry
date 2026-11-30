@@ -301,3 +301,29 @@ def test_merge_external_prediction_groups(tmp_path):
     assert provenance["row_count"] == 2
     assert provenance["output"]["sha256"]
     assert (tmp_path / "external.csv.bz2.provenance.json").is_file()
+
+
+def test_failed_merge_preserves_csv_and_provenance(tmp_path):
+    groups = []
+    for name in ("alpha", "beta"):
+        members = ["first.%s.csv" % name, "second.%s.csv" % name]
+        manifest = tmp_path / (name + ".csv")
+        pandas.DataFrame({"filename": members}).to_csv(manifest, index=False)
+        for i, member in enumerate(members):
+            pandas.DataFrame({"row": [i], name: [0.5]}).to_csv(tmp_path / member, index=False)
+        groups.append("%s=%s" % (name, manifest))
+    merge = merge_external_predictions.merge_external_prediction_groups
+    output = tmp_path / "out.csv"
+    sidecar = tmp_path / "out.csv.provenance.json"
+    merge(groups, output)
+    original = output.read_bytes(), sidecar.read_bytes()
+    (tmp_path / "second.beta.csv").write_text("row,beta\n99,0.5\n")
+    with pytest.raises(ValueError, match="not aligned"):
+        merge(groups, output)
+    assert (output.read_bytes(), sidecar.read_bytes()) == original
+
+    fresh = tmp_path / "new.csv"
+    with pytest.raises(ValueError, match="not aligned"):
+        merge(groups, fresh)
+    assert not fresh.exists()
+    assert not (tmp_path / "new.csv.provenance.json").exists()

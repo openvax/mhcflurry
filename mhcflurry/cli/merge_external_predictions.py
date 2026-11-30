@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import bz2
+import fcntl
+import os
+import tempfile
 import json
 from pathlib import Path
 
@@ -79,6 +82,41 @@ def _load_group(predictor, manifest):
 
 def merge_external_prediction_groups(group_specs, out_path):
     """Merge aligned per-predictor group members and return provenance."""
+    out_path = Path(out_path).expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    provenance_path = Path("%s.provenance.json" % out_path)
+    with tempfile.TemporaryDirectory(dir=out_path.parent) as temp:
+        staging = Path(temp)
+        staged_csv = staging / "output"
+        staged_json = staging / "provenance"
+        provenance = _write_merged_groups(group_specs, out_path, staged_csv)
+        staged_json.write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+
+        # Serialize publication by cooperating merges. Keep the previous CSV
+        # available for rollback if replacing the sidecar fails.
+        directory_fd = os.open(out_path.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+            previous = staging / "previous"
+            if out_path.exists():
+                os.link(out_path, previous)
+            staged_csv.replace(out_path)
+            try:
+                staged_json.replace(provenance_path)
+            except OSError:
+                if previous.exists():
+                    previous.replace(out_path)
+                else:
+                    out_path.unlink()
+                raise
+        finally:
+            os.close(directory_fd)
+    provenance["provenance_path"] = str(provenance_path)
+    return provenance
+
+
+def _write_merged_groups(group_specs, out_path, staged_csv):
+    """Validate all groups while streaming their aligned rows to staging."""
     groups = [_parse_group(spec) for spec in group_specs]
     predictor_names = [predictor for predictor, _manifest in groups]
     if len(set(predictor_names)) != len(predictor_names):
@@ -106,13 +144,11 @@ def merge_external_prediction_groups(group_specs, out_path):
         predictor: dict(records)
         for predictor, (_manifest, records) in loaded.items()
     }
-    out_path = Path(out_path).expanduser().resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     opener = bz2.open if out_path.suffix == ".bz2" else open
     input_records = []
     total_rows = 0
     metadata_columns = None
-    with opener(out_path, "wt", newline="") as out_fd:
+    with opener(staged_csv, "wt", newline="") as out_fd:
         for member_index, key in enumerate(expected_keys):
             merged = None
             for predictor in predictor_names:
@@ -180,13 +216,9 @@ def merge_external_prediction_groups(group_specs, out_path):
         "input_members": input_records,
         "output": {
             "path": str(out_path),
-            "sha256": sha256_file(out_path),
+            "sha256": sha256_file(staged_csv),
         },
     }
-    provenance_path = Path("%s.provenance.json" % out_path)
-    provenance_path.write_text(
-        json.dumps(provenance, indent=2, sort_keys=True) + "\n")
-    provenance["provenance_path"] = str(provenance_path)
     return provenance
 
 
