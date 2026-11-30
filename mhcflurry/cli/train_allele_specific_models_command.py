@@ -345,6 +345,7 @@ def run(argv=sys.argv[1:]):
 
     worker_pool = worker_pool_with_gpu_assignments_from_args(
         args,
+        num_work_items=len(work_items),
         worker_context_module=__name__,
         worker_context_data=WORKER_CONTEXT,
     )

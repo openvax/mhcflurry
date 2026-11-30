@@ -20,6 +20,7 @@ import subprocess
 import sys
 from dataclasses import replace
 
+from .phase_resources import PhaseResourceEnvelope, phase_concurrency, write_sizing_decision
 from ..common import configure_pytorch, normalize_pytorch_backend
 from ..memory_budget import (
     GIB,
@@ -805,6 +806,51 @@ def refresh_device_memory_budget(args):
         device_memory_budget_gb=budget_bytes / GIB,
     )
     return int(budget_bytes)
+
+
+def finalize_pool_plan(args, work_items=None):
+    """Apply phase and task limits after worker context and probes are available."""
+    plan = args.workload_plan
+    peak = int((plan.device_worker_gb or 0) * GIB)
+    if not peak:
+        peak = int(env_float("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB",
+                             0.0, bounds=(0.0, None)) * GIB)
+    phases = getattr(args, "phase_envelopes", None)
+    if phases is None:
+        phases = [PhaseResourceEnvelope(
+            plan.workload_name, peak_bytes=peak,
+            host_bytes=int(plan.host_worker_gb * GIB),
+            provenance="analytic" if peak else "unknown",
+        )]
+    host_gb = plan.host_memory_available_gb
+    if host_gb is None:
+        host_gb = plan.host_memory_total_gb
+    decision = phase_concurrency(
+        phases, gpu_count=plan.gpus,
+        device_bytes=getattr(args, "_device_memory_available_bytes_at_launch", None),
+        host_bytes=None if host_gb is None else int(host_gb * GIB),
+        cpu_count=os.cpu_count(), requested_jobs=plan.num_jobs,
+        requested_density=plan.max_workers_per_gpu, auto_jobs=plan.num_jobs_was_auto,
+        auto_density=plan.max_workers_per_gpu_was_auto, work_items=work_items,
+    )
+    args.num_jobs = decision["num_jobs"]
+    args.max_workers_per_gpu = decision["max_workers_per_gpu"]
+    plan = replace(plan, num_jobs=args.num_jobs, max_workers_per_gpu=args.max_workers_per_gpu,
+                   capacity=min(plan.capacity, args.num_jobs))
+    threads, auto_threads = resolve_cpu_thread_budget(plan)
+    args.cpu_threads_per_worker = threads
+    args.cpu_threads_per_worker_was_auto = auto_threads
+    args.workload_plan = replace(plan, cpu_threads_per_worker=threads,
+                                cpu_threads_per_worker_was_auto=auto_threads)
+    decision["worker_budget_bytes"] = refresh_device_memory_budget(args)
+    decision["workload"] = plan.workload_name
+    decision["probe_reports"] = getattr(args, "resource_probe_reports", [])
+    directory = (os.environ.get("MHCFLURRY_SIZING_DIR")
+                 or getattr(args, "out_models_dir", None)
+                 or getattr(args, "worker_log_dir", None))
+    if directory:
+        write_sizing_decision(directory, plan.workload_name, decision)
+    return decision
 
 
 def resolve_local_parallelism_args(

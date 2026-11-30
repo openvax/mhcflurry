@@ -28,6 +28,7 @@ from ..common import configure_pytorch, normalize_pytorch_backend
 from ..workload_planning import WORKLOAD_GENERIC
 from .planning import (
     cuda_visible_devices_from_env,
+    finalize_pool_plan,
     refine_local_parallelism_from_spawn_context,
     resolve_local_parallelism_args,
 )
@@ -205,7 +206,8 @@ def worker_pool_with_gpu_assignments_from_args(
         workload_hints=None,
         start_method=None,
         worker_context_module=None,
-        worker_context_data=None):
+        worker_context_data=None,
+        num_work_items=None):
     """
     Create a multiprocessing.Pool where each worker uses its own GPU.
 
@@ -243,6 +245,8 @@ def worker_pool_with_gpu_assignments_from_args(
         worker_context_data,
         start_method=start_method,
     )
+
+    finalize_pool_plan(args, num_work_items)
 
     # --gpus only takes effect when there are worker processes to assign it to.
     # A serial run (num_jobs == 0) ignores it. Warn when the user *explicitly*
