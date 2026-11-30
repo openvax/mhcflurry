@@ -631,3 +631,11 @@ def test_producer_binding_export_support_and_values(tmp_path):
     assert frame.measurement_value.tolist() == [12.5, 50, 5000, 100]
     assert frame.measurement_inequality.tolist() == ["=", "<", ">", "="]
     assert frame.measurement_units.tolist() == ["nM"] * 4
+
+
+def test_preflight_rejects_conflict_between_mapping_alternatives(tmp_path):
+    rows, identities = _sample_training_and_identities()
+    rows.loc[rows.protein_id.eq("P99999"), "partition"] = "test"
+    bundle = _write_synthetic_bundle(tmp_path, rows, identities)
+    with pytest.raises(ValueError, match="Conflicting partition assignments.*obs_ic50_1"):
+        run_bundle_preflight(bundle, table_reader=_json_table_reader)
