@@ -75,6 +75,7 @@ def test_pool_caps_known_work_before_spawn_and_records_final_decision(tmp_path, 
     (True, 3, {}, "measured"), (False, 3, {}, "unknown"), (True, 0, {}, "unknown"),
     (True, 1, {"cuda_error": "failed to collect counters"}, "unknown"),
     (True, 1, {"cuda_peak_reserved_bytes": None}, "unknown"),
+    (True, 3, {"driver_missing_samples": 1}, "unknown"),
 ])
 def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase, samples, extra, expected):
     from mhcflurry.parallelism import planning, torch_compile
@@ -106,3 +107,37 @@ def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase,
     assert result["max_workers_per_gpu"] == (6 if expected == "measured" else 1)
     assert result["probe_reports"][0]["driver_samples"] == samples
     assert json.loads((tmp_path / "sizing-affinity_training.json").read_text()) == result
+
+
+def test_isolated_driver_reader_preserves_scope(monkeypatch):
+    import torch
+    from mhcflurry.parallelism import training_probe
+
+    readings = iter([None, 99])
+    monkeypatch.setattr(training_probe.pytorch_sizing, "cuda_process_memory_bytes",
+                        lambda: next(readings))
+    calls = []
+
+    def mem_get_info(device):
+        calls.append(device)
+        return (10, 40) if len(calls) == 1 else (15, 40)
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", mem_get_info)
+    scope, read, initial = training_probe._isolated_driver_reader(2)
+    assert (scope, initial, read(), calls) == ("device_upper_bound", 30, 25, [2, 2])
+    scope, _, initial = training_probe._isolated_driver_reader(2)
+    assert (scope, initial) == ("process", 99)
+
+
+def test_isolated_device_reader_rejects_unavailable_memory(monkeypatch):
+    import torch
+    from mhcflurry.parallelism import training_probe
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (50, 40))
+    assert training_probe._device_used_bytes(0) is None
+
+    def unavailable(device):
+        raise RuntimeError("telemetry unavailable")
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", unavailable)
+    assert training_probe._device_used_bytes(0) is None

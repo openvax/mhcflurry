@@ -382,6 +382,7 @@ def run_single_worker_resource_probe(
             report["hyperparameters"] = item.get("hyperparameters", {})
             measured = bool(report.get("full_phase") and report.get("driver_samples")
                             and report.get("driver_peak_bytes")
+                            and not report.get("driver_missing_samples")
                             and "cuda_error" not in report
                             and report.get("cuda_peak_allocated_bytes")
                             and report.get("cuda_peak_reserved_bytes")

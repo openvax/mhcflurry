@@ -1,9 +1,33 @@
 """Measure one isolated production fit, including initialization and validation."""
 
 import math
+from functools import partial
 from threading import Event, Thread
 
 from .. import pytorch_sizing
+
+
+def _device_used_bytes(device):
+    """Read a conservative upper bound from the isolated worker's CUDA device."""
+    import torch
+
+    try:
+        free, total = torch.cuda.mem_get_info(device)
+    except (RuntimeError, OSError):
+        return None
+    return total - free if 0 <= free < total else None
+
+
+def _isolated_driver_reader(device):
+    """Keep a single accounting scope throughout the disposable probe."""
+    read = pytorch_sizing.cuda_process_memory_bytes
+    initial = read()
+    if initial:
+        return "process", read, initial
+    # Some virtualized drivers alias every PID. Device-wide used bytes also
+    # bound this worker, including its context and non-PyTorch allocations.
+    read = partial(_device_used_bytes, device)
+    return "device_upper_bound", read, read()
 
 
 def measure_training_item(work_function, arguments):
@@ -22,21 +46,27 @@ def measure_training_item(work_function, arguments):
     samples = 0
     peak = 0
     resident = 0
+    scope = None
+    missing_samples = 0
 
     def sample_driver():
-        nonlocal peak, samples
+        nonlocal peak, samples, missing_samples
         while not stop.is_set():
-            observation = pytorch_sizing.cuda_process_memory_bytes()
-            if observation is not None:
+            observation = read_driver()
+            if observation:
                 peak = max(peak, observation)
                 samples += 1
+            else:
+                missing_samples += 1
             stop.wait(0.1)
 
     memory = pytorch_sizing.begin_peak_memory_measurement()
     predictor = None
     monitor = None
     if "cuda_device" in memory:
-        resident = pytorch_sizing.cuda_process_memory_bytes() or 0
+        scope, read_driver, initial = _isolated_driver_reader(memory["cuda_device"])
+        resident = initial or 0
+        missing_samples = int(not resident)
         peak = resident
         monitor = Thread(target=sample_driver, daemon=True)
         monitor.start()
@@ -70,6 +100,8 @@ def measure_training_item(work_function, arguments):
             monitor.join()
         del predictor
         pytorch_sizing.release_unused_torch_memory()
+    report["driver_scope"] = scope
+    report["driver_missing_samples"] = missing_samples
     report["driver_resident_bytes"] = resident
     report["driver_samples"] = samples
     report["driver_peak_bytes"] = peak
