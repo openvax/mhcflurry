@@ -11,9 +11,12 @@ pip install -r requirements.txt  # first build only
 make generate html
 ```
 
-Documentation is written to `_build/html`. These files should not be checked
-into the source branch. Pull requests build and test the docs; merges to
-`master` publish them to the `gh-pages` branch.
+The build writes HTML to `_build/html`. Pull requests build and test the docs.
+On `master`, the [Documentation workflow](https://github.com/openvax/mhcflurry/actions/workflows/docs.yml)
+adds `previous-versions/` from the `gh-pages` branch and deploys the combined
+artifact to GitHub Pages. If the live site is stale, check the `publish` job.
+After deployment, verify the version in the [live guide](https://openvax.github.io/mhcflurry/)
+and open the changed page.
 
 To test example code:
 

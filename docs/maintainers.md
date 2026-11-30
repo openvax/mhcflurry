@@ -10,6 +10,12 @@
   training data residency, and {doc}`auto_sizing_audit` for the planner's
   resource-sizing invariants.
 
+## Where to start a change
+
+- For a prediction change, run the released and candidate code on the same weights and inputs. Start with `test/test_torch_baseline_regression.py`. For an intended score change, report held-out results.
+- For a training failure, reproduce one fold through the affected CLI command. For worker counts or memory, read the run’s `sizing-<workload>.json` first. It records what the probe measured and what the pool launched.
+- For a retrain, pin the data, folds, and recipe so the comparison answers one question. The [roadmap](https://github.com/openvax/mhcflurry/issues/287) tracks 2.x retrains and proposals for new 3.x models.
+
 ## Training and model releases
 
 Maintained operational documentation lives next to the scripts it describes:

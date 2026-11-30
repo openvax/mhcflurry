@@ -69,6 +69,8 @@ jobs:
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     needs: build
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -103,8 +105,11 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: documentation-html
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}

@@ -152,6 +152,15 @@ def test_359_docs_workflow_uses_actions_pages_not_branch_push():
     assert any(u.startswith("actions/configure-pages@v6") for u in uses)
     assert any(u.startswith("actions/upload-pages-artifact@v5") for u in uses)
     assert any(u.startswith("actions/deploy-pages@v5") for u in uses)
+    # A publish retry must select only its own upload within the workflow run.
+    assert "github.run_attempt" in publish["env"]["PAGES_ARTIFACT"]
+    artifact_inputs = {
+        step["uses"].split("@")[0]: step.get("with", {})
+        for step in publish["steps"] if "uses" in step
+    }
+    artifact_name = "${{ env.PAGES_ARTIFACT }}"
+    assert artifact_inputs["actions/upload-pages-artifact"]["name"] == artifact_name
+    assert artifact_inputs["actions/deploy-pages"]["artifact_name"] == artifact_name
     # Must preserve previous-versions archive from gh-pages.
     assert any(
         step.get("with", {}).get("sparse-checkout") == "previous-versions"
