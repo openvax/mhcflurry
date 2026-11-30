@@ -719,7 +719,7 @@ def run(argv=sys.argv[1:]):
                 num_workers_per_gpu_from_args(args)
             )
         predictor = None
-        out_fd = None
+        output_handles = None
         wrote_header = False
         last_columns = None
         try:
@@ -743,17 +743,17 @@ def run(argv=sys.argv[1:]):
                     result_df, alleles, args, explicit_thresholds, parser)
                 last_columns = list(result_df.columns)
                 if len(result_df) > 0:
-                    if args.out and out_fd is None:
-                        out_fd = open(args.out, "w", newline="")
-                    target = out_fd if args.out else sys.stdout
+                    if args.out and output_handles is None:
+                        output_handles = pandas.io.common.get_handle(args.out, "w", compression="infer")
+                    target = output_handles.handle if args.out else sys.stdout
                     result_df.to_csv(
                         target, header=not wrote_header, **csv_kwargs)
                     wrote_header = True
             if not wrote_header:
                 empty_df = pandas.DataFrame(columns=last_columns or [])
-                if args.out and out_fd is None:
-                    out_fd = open(args.out, "w", newline="")
-                target = out_fd if args.out else sys.stdout
+                if args.out and output_handles is None:
+                    output_handles = pandas.io.common.get_handle(args.out, "w", compression="infer")
+                target = output_handles.handle if args.out else sys.stdout
                 empty_df.to_csv(target, header=True, **csv_kwargs)
             if worker_pool is not None:
                 worker_pool.close()
@@ -762,8 +762,8 @@ def run(argv=sys.argv[1:]):
         except (FileNotFoundError, OSError, ValueError, RuntimeError, EncodingError) as error:
             parser.error(str(error))
         finally:
-            if out_fd is not None:
-                out_fd.close()
+            if output_handles is not None:
+                output_handles.close()
             if worker_pool is not None:
                 worker_pool.terminate()
                 worker_pool.join()
