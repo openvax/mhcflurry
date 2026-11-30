@@ -447,6 +447,12 @@ def test_prediction_batch_sizing_rejects_unsafe_inputs(
             torch.device("cpu"), **kwargs)
 
 
+def test_cpu_worker_budget_honors_explicit_launch_cap(monkeypatch):
+    monkeypatch.setenv("MHCFLURRY_DEVICE_MEMORY_BUDGET_BYTES", "1024")
+    budget = pytorch_sizing.device_memory_budget(torch.device("cpu"))
+    assert budget.worker_entitlement_bytes == 1024
+
+
 def test_cuda_worker_budget_uses_total_entitlement_not_free_divided_twice(
         monkeypatch):
     gib = 1 << 30

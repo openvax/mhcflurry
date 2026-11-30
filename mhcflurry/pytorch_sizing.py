@@ -528,6 +528,7 @@ def device_memory_budget(
 
     launch_budget = _nonnegative_env_bytes("MHCFLURRY_DEVICE_MEMORY_BUDGET_BYTES")
     if device.type == "cuda" and launch_budget is not None:
+        # Batch hints can predate the pool's final concurrency decision.
         workers = env_workers_per_gpu(default=workers)
     free = int(free_device_memory_bytes(device))
     total = free
@@ -582,10 +583,8 @@ def device_memory_budget(
             int(total * free_memory_fraction),
         )
     entitlement = spendable // workers
-    if launch_budget is not None and device.type == "cuda":
-        # Managed workers already own a launch-time share. Some callers
-        # prepared their batch hints before the pool applied its final caps.
-        entitlement = min(launch_budget, entitlement)
+    if launch_budget is not None:
+        entitlement = min(entitlement, launch_budget)
     available = min(
         max(free, 0),
         max(entitlement - max(process_bytes, 0), 0),
