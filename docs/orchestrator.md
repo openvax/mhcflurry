@@ -35,13 +35,15 @@ Pass `auto` (the default in release recipes) to size concurrency from detected h
 - **`--num-jobs auto`** (`auto_num_jobs`): resolves to `gpus × max_workers_per_gpu`.
 - **`--dataloader-num-workers auto`** (`auto_dataloader_num_workers`): applies only to pretrain streaming (`fit_streaming_batches`), sizing DataLoader children from per-fit vCPUs and RAM (capped at `4` by default, `0` when serial or tight on CPU/RAM).
 
-See {doc}`auto_sizing_audit` for the formal planner invariants and hardware test matrix.
+When the training probe reports incomplete phase or memory measurements,
+automatic packing falls back to one worker per GPU. See {doc}`auto_sizing_audit`
+for the decision record and hardware test matrix.
 
 ### Expert environment overrides
 
 | Environment variable | Default | Effect |
 | :--- | :--- | :--- |
-| `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB` | `4.0` (fallback) | Override fallback per-worker VRAM estimate (GiB). |
+| `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB` | unset | Supply a per-worker VRAM estimate (GiB) when the planner has none. |
 | `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_HARD_CAP` | unset | Ceiling on auto-selected workers per GPU. |
 | `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB` | auto-detect | Comma-separated free VRAM override per GPU (for tests or hidden `nvidia-smi`). |
 | `MHCFLURRY_AUTO_DATALOADER_HARD_CAP` | `4` | Ceiling on auto-selected pretrain DataLoader children per fit worker. |
