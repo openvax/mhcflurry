@@ -587,9 +587,11 @@ def adapt_affinity_table(
             value_nm, inequality = _QUALITATIVE_TO_AFFINITY_NM["Positive"]
             measurement_type = "qualitative"
         elif kind in {"binding", "affinity", "stability", ""}:
+            normalized_value = _first_nonempty_text(row, "value_nm", "measurement_value")
+            normalized = normalized_value or _normalize_text(row.get("qualitative"))
             endpoint_text = _first_nonempty_text(
                 row, "assay_endpoint", "measurement_kind", "response_measured",
-                default="" if "response_measured" in row else "IC50"
+                default="IC50" if normalized else ""
             )
             endpoint = _normalize_endpoint(endpoint_text) if endpoint_text else ""
             if endpoint in STABILITY_ENDPOINTS and not allow_stability_as_affinity:
@@ -599,7 +601,7 @@ def adapt_affinity_table(
                 exclusions["unsupported_endpoint"] += 1
                 continue
 
-            raw_val = _first_nonempty_text(row, "value_nm", "measurement_value")
+            raw_val = normalized_value
             default_units = "nM"
             if not raw_val:
                 raw_val = _normalize_text(row.get("quantitative_value"))
