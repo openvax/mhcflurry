@@ -613,6 +613,18 @@ def test_identities_join_validation_errors():
         adapt_affinity_table(training_df, missing_id)
 
 
+def test_mixed_export_preserves_normalized_default_endpoint():
+    rows = pandas.DataFrame([
+        {"evidence_row_id": "legacy", "value_nm": 11},
+        {"evidence_row_id": "raw", "response_measured": "dissociation constant KD",
+         "quantitative_value": 27, "measurement_units": "nM"},
+        {"evidence_row_id": "unknown", "quantitative_value": 33, "measurement_units": "nM"},
+    ]).assign(allele="HLA-A*02:01", peptide="AAAAAAAA", evidence_kind="binding")
+    result = adapt_affinity_table(rows).frame
+    assert result.measurement_value.tolist() == [11, 27]
+    assert result.assay_endpoint.tolist() == ["IC50", "KD"]
+
+
 def test_producer_binding_export_support_and_values(tmp_path):
     training = pandas.DataFrame({
         "evidence_row_id": ["a", "b", "c", "d", "e"],
