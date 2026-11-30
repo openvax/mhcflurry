@@ -1083,6 +1083,9 @@ def run_bundle_preflight(
         meta.bundle_dir / REQUIRED_BUNDLE_FILES["identities"]
     )
 
+    if "partition" in training_df.columns:
+        freeze_partitions(training_df)
+
     affinity = adapt_affinity_table(training_df, identities_df)
     processing = adapt_processing_table(
         training_df,
