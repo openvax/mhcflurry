@@ -342,7 +342,7 @@ def _resolve_input_format(args, arg_parser):
 
 
 def _iter_sequence_chunks(args, input_format, arg_parser, pandas, FastaParser):
-    """Yield ``dict[sequence_id, sequence]`` chunks of at most ``args.chunk_size``."""
+    """Yield batches of (sequence ID, sequence) records in input order."""
     chunk_size = args.chunk_size
     if args.input:
         if input_format == "csv":
@@ -373,7 +373,7 @@ def _iter_sequence_chunks(args, input_format, arg_parser, pandas, FastaParser):
                         chunk_df[args.sequence_id_column] = (
                             "sequence_" + chunk_df.index.astype(str))
                     chunk_df = chunk_df.set_index(args.sequence_id_column)
-                    yield chunk_df[args.sequence_column].to_dict()
+                    yield list(chunk_df[args.sequence_column].items())
             except (FileNotFoundError, OSError, ValueError) as error:
                 arg_parser.error(str(error))
         elif input_format == "fasta":
@@ -382,16 +382,16 @@ def _iter_sequence_chunks(args, input_format, arg_parser, pandas, FastaParser):
                     args.input, chunk_size),
                 file=sys.stderr)
             use_fasta_id = args.sequence_id_column == "sequence_id"
-            batch = {}
+            batch = []
             row_index = 0
             try:
                 for seq_id, sequence in FastaParser().iterate_over_file(args.input):
                     key = seq_id if use_fasta_id else ("sequence_%d" % row_index)
-                    batch[key] = sequence
+                    batch.append((key, sequence))
                     row_index += 1
                     if len(batch) >= chunk_size:
                         yield batch
-                        batch = {}
+                        batch = []
                 if batch:
                     yield batch
             except (FileNotFoundError, OSError, ValueError) as error:
@@ -401,10 +401,7 @@ def _iter_sequence_chunks(args, input_format, arg_parser, pandas, FastaParser):
     else:
         for start in range(0, len(args.sequences), chunk_size):
             end = min(start + chunk_size, len(args.sequences))
-            yield {
-                "sequence_%d" % idx: args.sequences[idx]
-                for idx in range(start, end)
-            }
+            yield [("sequence_%d" % idx, args.sequences[idx]) for idx in range(start, end)]
 
 
 def _filter_scan_results(result_df, alleles, args, explicit_thresholds, arg_parser):
@@ -440,7 +437,21 @@ def _filter_scan_results(result_df, alleles, args, explicit_thresholds, arg_pars
     return result_df
 
 
-def _predict_sequence_batch(
+def _predict_sequence_batch(sequences, **kwargs):
+    """Predict every input record while preserving its display name."""
+    by_name = dict(sequences)
+    if len(by_name) == len(sequences):
+        return _predict_named_sequences(by_name, **kwargs)
+
+    # The predictor requires unique keys. Row numbers are private to this
+    # batch and are replaced with the original IDs before returning results.
+    names, values = zip(*sequences)
+    result = _predict_named_sequences(dict(enumerate(values)), **kwargs)
+    result["sequence_name"] = result["sequence_name"].map(dict(enumerate(names)))
+    return result
+
+
+def _predict_named_sequences(
         sequences,
         alleles,
         models_dir,
@@ -797,7 +808,7 @@ def run(argv=sys.argv[1:]):
 
     df = df.set_index(args.sequence_id_column)
 
-    sequences = df[args.sequence_column].to_dict()
+    sequences = list(df[args.sequence_column].items())
     if not sequences:
         # Empty input: return a DataFrame with the same schema the
         # predictor would have produced for non-empty input, so
