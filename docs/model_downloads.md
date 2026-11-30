@@ -28,16 +28,29 @@ mhcflurry downloads info models_class1_presentation
 All three commands support `--json` and read the installed package's catalogue
 offline. Update the package to obtain a newer catalogue.
 
-| Bundle | Contents and use |
-|---|---|
-| `models_class1_presentation` | Full presentation predictor, including affinity, processing, and their combiner. Contains everything needed for affinity, processing, and presentation prediction. |
-| `models_class1_pan` | Optional standalone pan-allele affinity archive (same weights as `models_class1_presentation`'s `affinity_predictor`). |
-| `models_class1_processing` | Optional standalone processing archive with and without N/C flanks. In 2.3.0, its `models.selected.with_flanks` is the separate 15-residue long-flank diagnostic ensemble, not the hybrid embedded in the presentation bundle. |
-| `models_class1` | Legacy allele-specific affinity models. The name does not mean the current general-purpose class I bundle. |
-| `*_unselected` | Candidate networks before ensemble selection. |
-| `*_variants`, `*_refined`, `*_experiments1` | Historical experimental configurations. |
-| `*_with_mass_spec`, `*_no_mass_spec`, `*_minimal` | Historical training variants or smaller subsets. |
-| `data_*`, `allele_sequences`, `analysis_predictor_info`, `random_peptide_predictions`, `cross_validation_class1` | Supporting data and analyses. |
+`models_class1_presentation`
+: Full presentation predictor, including affinity, processing, and their combiner. Contains everything needed for affinity, processing, and presentation prediction.
+
+`models_class1_pan`
+: Optional standalone pan-allele affinity archive (same weights as `models_class1_presentation`'s `affinity_predictor`).
+
+`models_class1_processing`
+: Optional standalone processing archive with and without N/C flanks. In 2.3.0, its `models.selected.with_flanks` is the separate 15-residue long-flank diagnostic ensemble, not the hybrid embedded in the presentation bundle.
+
+`models_class1`
+: Legacy allele-specific affinity models. The name does not mean the current general-purpose class I bundle.
+
+`*_unselected`
+: Candidate networks before ensemble selection.
+
+`*_variants`, `*_refined`, `*_experiments1`
+: Historical experimental configurations.
+
+`*_with_mass_spec`, `*_no_mass_spec`, `*_minimal`
+: Historical training variants or smaller subsets.
+
+`data_*`, `allele_sequences`, `analysis_predictor_info`, `random_peptide_predictions`, `cross_validation_class1`
+: Supporting data and analyses.
 
 `models_class1_presentation` contains everything needed for affinity, processing,
 and presentation prediction, so users do not need to fetch the standalone
@@ -144,13 +157,20 @@ rather than assuming a fixed physical directory layout.
 These environment variables are optional overrides. In `info` output, `unset`
 means the default is in use, not that the local path is missing.
 
-| Variable | Effect |
-|---|---|
-| `MHCFLURRY_DATA_DIR` | Changes the parent of the release directories. |
-| `OPENVAX_DATA_CACHE` | Sets the shared OpenVax cache root (`<dir>/mhcflurry`). |
-| `MHCFLURRY_DOWNLOADS_CURRENT_RELEASE` | Changes the active catalogue. |
-| `MHCFLURRY_DOWNLOADS_DIR` | Selects an unversioned custom download directory. |
-| `MHCFLURRY_DEFAULT_CLASS1_*` | Overrides individual predictor defaults; `info` lists each variable. |
+`MHCFLURRY_DATA_DIR`
+: Changes the parent of the release directories.
+
+`OPENVAX_DATA_CACHE`
+: Sets the shared OpenVax cache root (`<dir>/mhcflurry`).
+
+`MHCFLURRY_DOWNLOADS_CURRENT_RELEASE`
+: Changes the active catalogue.
+
+`MHCFLURRY_DOWNLOADS_DIR`
+: Selects an unversioned custom download directory.
+
+`MHCFLURRY_DEFAULT_CLASS1_*`
+: Overrides individual predictor defaults; `info` lists each variable.
 
 An explicit `--model-release` selects from the requested catalogue instead of
 those individual model-path overrides.
@@ -199,11 +219,14 @@ recommended presentation bundle comes first, followed by the standalone
 affinity and processing bundles. Historical resources appear below the main
 predictors.
 
-| Marker | Meaning |
-|---|---|
-| `RELEASE via presentation` | An affinity or processing component found inside an installed presentation bundle. Standalone bundle installs remain separate entries. |
-| `with flanks only`, `without flanks only` | The bundle contains only one processing variant. |
-| `?` or `!` on the presentation bundle | Unknown or different source URLs. |
+`RELEASE via presentation`
+: An affinity or processing component found inside an installed presentation bundle. Standalone bundle installs remain separate entries.
+
+`with flanks only`, `without flanks only`
+: The bundle contains only one processing variant.
+
+`?` or `!` on the presentation bundle
+: Unknown or different source URLs.
 
 A component appears in the table only if it has a model directory and
 `manifest.csv`. These presence checks do not verify weight file integrity or

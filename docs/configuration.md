@@ -6,13 +6,20 @@ Prediction, training, calibration, selection, and evaluation commands share a
 workload-aware planner that chooses worker counts and batch sizes. Leave these
 options on `auto` unless you have a reason to pin them:
 
-| Option | Automatic behavior |
-|---|---|
-| `--gpus` | With the `auto` or `gpu` backend, discovers every visible CUDA device unless a count is supplied. |
-| `--num-jobs auto` | Chooses the total worker count from CUDA and host capacity; runs serially on CPU/MPS. |
-| `--max-workers-per-gpu auto` | Packs complete estimated worker working sets into each GPU. |
-| `--dataloader-num-workers auto` | Sizes pretraining DataLoader children from CPU and host memory. |
-| `--torch-compile auto` | Reads `MHCFLURRY_TORCH_COMPILE`; compilation is off when unset. Enabling it affects CUDA only. |
+`--gpus`
+: With the `auto` or `gpu` backend, discovers every visible CUDA device unless a count is supplied.
+
+`--num-jobs auto`
+: Chooses the total worker count from CUDA and host capacity; runs serially on CPU/MPS.
+
+`--max-workers-per-gpu auto`
+: Packs complete estimated worker working sets into each GPU.
+
+`--dataloader-num-workers auto`
+: Sizes pretraining DataLoader children from CPU and host memory.
+
+`--torch-compile auto`
+: Reads `MHCFLURRY_TORCH_COMPILE`; compilation is off when unset. Enabling it affects CUDA only.
 
 Automatic GPU packing has no default fixed worker cap. Explicit CLI values and
 explicit per-workload memory estimates remain authoritative; the planner logs

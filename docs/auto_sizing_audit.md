@@ -1,78 +1,72 @@
-# Resource planning guarantees
+(resource-planning-guarantees)=
+# How MHCflurry chooses worker counts
 
-The planner combines conservative capacity estimates with real-workload probes.
-Use {doc}`configuration` for user controls and {doc}`orchestrator` for process
-ownership and implementation boundaries.
+When you leave the worker count on `auto`, MHCflurry estimates how many fits
+can run together. For GPU training it checks that estimate by running one
+worker through training and validation. If a run starts fewer workers than
+you expected, its sizing report shows which limit it reached.
 
-## Planner invariants
-
-1. The sum of automatic worker entitlements never exceeds launch-time free
-   device memory after one shared reserve, including when unrelated processes
-   already occupy the GPU.
-2. A worker's elastic allocation is bounded by both its remaining entitlement
-   and current global headroom; worker startup order cannot increase it.
-3. A measurement can only tighten an automatic plan. Explicit user concurrency
-   remains authoritative and receives diagnostics instead of mutation.
-4. A training probe exercises every phase that can own the peak: real resident
-   inputs, the configured minibatch and optimizer, and validation.
-5. Process-level measurement includes CUDA context and non-PyTorch allocations;
-   allocator counters alone are insufficient for multi-process packing. A
-   before-context driver baseline covers containers whose host and container
-   process IDs differ.
-6. Resource decisions are visible in the run log, and release workflows turn
-   any training-affecting shrink into a hard provenance failure.
-7. Automatic CUDA processing batches are calibrated after the real model and
-   encoded inputs are resident. The measured peak may only shrink the analytic
-   batch, and the selected value cannot exceed the successfully exercised probe
-   shape. If a probe OOMs, calibration halves the probe until one succeeds; if
-   allocator telemetry is unavailable, it uses the successful probe instead of
-   restoring an unverified analytic value. Explicit batches are unchanged, and
-   elastic halving remains the final allocator-specific safety net.
-
+(sizing-launch-report)=
 ## Inspecting a launch
 
-Training and selection write `sizing-<workload>.json` beside the output models
-when local parallelism is resolved for serial execution or a worker pool starts.
-Calibration uses the model directory. Set
-`MHCFLURRY_SIZING_DIR` to collect the records in another directory.
-The JSON records available bytes at launch, the shared reserve, phase
-estimates, probe observations, task count, final pool size and worker budget.
+Open `sizing-<workload>.json` beside the output models, or in the model
+directory for calibration. Set `MHCFLURRY_SIZING_DIR` to collect these
+reports elsewhere. The report covers local serial runs and worker pools.
 
-The isolated training worker takes one optimizer step with the configured
-minibatch and runs the production validation reduction. Affinity pretraining,
-when configured, also runs one streaming step and its validation. The worker
-samples its process memory with `nvidia-smi` during the fit and records the
-driver peak alongside the allocator high-water mark. A missing driver
-measurement or incomplete fit restricts automatic packing to one worker per
-GPU. The same fallback applies when only the calibration cache size is known.
+1. Check the number of tasks and the requested worker count. Four fits can
+   use at most four workers, however many GPUs are available.
+2. Check free GPU memory at launch, the shared reserve, and the largest
+   measured phase. Validation can use more memory than a training step.
+3. Compare the final pool size with the memory budget assigned to each worker.
+   A missing measurement can explain why a GPU gets just one worker.
 
-## Hardware validation matrix
+(planner-invariants)=
+## What limits the worker count?
 
-The autosizer tests machine *characteristics*, not accelerator names. A label
-such as ``4xH100`` makes a test case readable, but the planner receives only
-GPU count and free memory per GPU, available host RAM, available CPU units, and
-the workload envelope. This keeps a new card or cloud shape from requiring a
-model-name lookup table.
+The [planner][planner] reserves 10% of GPU memory (at least 1 GiB) once per GPU, then divides the rest among
+workers sharing that GPU. It also accounts for host RAM, CPUs, data-loader
+children, and the number of tasks. A worker can grow its allocations only
+within its own budget and the memory still available on the device.
 
-Each matrix row validates two plans:
+The [training probe][probe] loads a real fold, takes an optimizer step with
+the configured minibatch, and runs validation. If affinity pretraining is
+enabled, it also runs one streaming step and its validation. The probe records
+the PyTorch allocator peak and samples GPU memory through the driver. The
+driver reading includes the CUDA context and allocations outside PyTorch.
+When a container hides per-process usage, the isolated probe can measure
+device use against a baseline taken before CUDA initialization.
 
-1. The provisional launch plan packs the analytic worker estimate into the
-   shared-reserve GPU budget, then clamps total jobs by host RAM, CPU count,
-   and available work items. DataLoader children are resolved from the
-   resulting CPU/RAM share and host capacity is checked again.
-2. The measured plan replaces optimistic worker estimates with the maximum
-   full-residency probe peaks plus safety margins. It may only tighten an
-   automatic plan. Explicit concurrency is never mutated.
+A measurement can reduce automatic concurrency. If the driver reading is
+missing or the probe is incomplete, the planner allows one worker per GPU.
+The same limit applies when calibration knows only its cache size. Explicit
+worker counts take precedence. See {doc}`configuration` for the controls.
 
-The test matrix includes CPU-only, single- and multiple-GPU hosts and CPU/RAM
-constrained variants. These are tests of capacity arithmetic, not runtime
-benchmarks of every accelerator. Real planning uses detected free capacity,
-not a hardware-name lookup table.
+## How processing batches are sized
+
+With automatic CUDA batch sizing, MHCflurry loads the processing model and
+encoded inputs, then tries a batch. An out-of-memory error halves the trial
+size. The chosen batch must fit both the estimate and a successful trial.
+If allocator counters are unavailable, the successful trial still supplies
+the upper bound. A later allocation failure can trigger another reduction.
+An explicit batch size bypasses automatic calibration.
+
+(hardware-validation-matrix)=
+## How the planner is tested
+
+The [capacity tests][matrix] supply GPU memory, host RAM, CPU counts, and task
+counts for CPU-only, single-GPU, and multi-GPU machines. They check both the
+initial estimate and the plan after measurement. The [phase tests][tests]
+replay a validation memory spike and check that lower capacity cannot produce
+a larger automatic pool.
 
 ## Limits
 
-Host worker, DataLoader and random-negative pool estimates include conservative
-throughput heuristics. They do not establish identical runtime peaks on all
-hardware. Explicit user concurrency remains authoritative; release workflows
-reject unexpected training minibatch reductions because those can alter the
-trained model.
+Host memory estimates for workers, data loaders, and random negatives are
+approximate. Other processes can also consume memory after launch. Release
+training stops if an affinity minibatch must shrink because changing the
+batch size can change the trained weights.
+
+[planner]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/parallelism/phase_resources.py
+[probe]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/parallelism/training_probe.py
+[matrix]: https://github.com/openvax/mhcflurry/blob/master/test/test_hardware_autosizing_matrix.py
+[tests]: https://github.com/openvax/mhcflurry/blob/master/test/test_phase_resources.py

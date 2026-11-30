@@ -56,7 +56,7 @@ mhcflurry downloads fetch --release 2.2.0 models_class1 models_class1_presentati
 
 A test whose expected values come from particular weights names their
 catalogue and loads it with `get_path(..., release=...)`, instead of relying on
-the default. `test/test_torch_baseline_regression.py` keeps one baseline per
+the default. [`test/test_torch_baseline_regression.py`](https://github.com/openvax/mhcflurry/blob/master/test/test_torch_baseline_regression.py) keeps one baseline per
 catalogue; its docstring explains how to add or regenerate one.
 
 Before calling a release-branch change complete, run:
@@ -94,11 +94,11 @@ The full suite includes:
 
 The slowest tests are usually small integration tests that do real model work:
 
-* `test/test_train_pan_allele_models_command.py` runs serial,
+* [`test/test_train_pan_allele_models_command.py`](https://github.com/openvax/mhcflurry/blob/master/test/test_train_pan_allele_models_command.py) runs serial,
   parallel, and cluster-shaped pan-allele train/select command flows.
-* `test/test_train_processing_models_command.py` trains and selects
+* [`test/test_train_processing_models_command.py`](https://github.com/openvax/mhcflurry/blob/master/test/test_train_processing_models_command.py) trains and selects
   processing models.
-* `test/test_class1_neural_network.py` contains full training behavior
+* [`test/test_class1_neural_network.py`](https://github.com/openvax/mhcflurry/blob/master/test/test_class1_neural_network.py) contains full training behavior
   checks such as inequality handling, early stopping, and learned motif
   recovery.
 * public-model tests load cached MHCflurry download bundles and run

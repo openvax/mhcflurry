@@ -31,14 +31,16 @@ model artifacts; explicitly requested processing modes must exist on both sides.
 
 ## Outputs
 
-| Stage | Command | Main outputs |
-|---|---|---|
-| Metrics | `eval compare-models` | Component CSV/JSON files, `release_summary.csv`, and `release_summary.md` |
-| Diagnostics | `eval plot-comparison` | ROC, precision-recall, scatter, and delta plots plus an optional combined PDF |
-| Paper figures | `eval paper-figures render` | SVG/PDF/PNG panels, `paper_figures.pdf`, `manifest.csv`, and `missing_inputs.md` |
+Metrics
+: `eval compare-models` writes component CSV/JSON files, `release_summary.csv`, and `release_summary.md`.
 
-The metrics directory is the reusable contract between evaluation and plotting.
-Keep it when iterating on figure style or assembling a review packet.
+Diagnostics
+: `eval plot-comparison` writes ROC, precision-recall, scatter, and delta plots plus an optional combined PDF.
+
+Paper figures
+: `eval paper-figures render` writes SVG/PDF/PNG panels, `paper_figures.pdf`, `manifest.csv`, and `missing_inputs.md`.
+
+Keep the metrics directory to redraw figures without running predictions again.
 
 ## Interpreting comparisons
 

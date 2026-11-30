@@ -1,8 +1,7 @@
 # Interpreting predictions
 
-MHCflurry's default presentation predictor outputs several columns for each
-peptide. This guide explains what each number means, which column to rank by,
-and what cutoffs work well in practice.
+For overall presentation, sort by `presentation_score` from highest to lowest.
+For binding affinity in nM, sort by `affinity` from lowest to highest.
 
 ## What each column means
 
@@ -11,14 +10,28 @@ prediction columns are prefixed with `mhcflurry_`. In the Python API
 (`Class1PresentationPredictor.predict()`), the same columns appear without the
 `mhcflurry_` prefix.
 
-| Column | Scale | Direction | What it measures |
-| :--- | :--- | :--- | :--- |
-| `presentation_score` | `0` to `1` | **Higher is stronger** | Overall probability-like score combining MHC binding affinity and antigen processing. |
-| `presentation_percentile` | `0` to `100` | **Lower is stronger** | Rank of `presentation_score` compared against random natural peptides (for example, `0.5` = top 0.5%). |
-| `affinity` | `nM` (IC50) | **Lower is stronger** | Predicted peptide–MHC binding affinity in nanomolar. Values below `500 nM` are typical binders; values below `50 nM` are strong binders. |
-| `affinity_percentile` | `0` to `100` | **Lower is stronger** | Allele-specific rank of `affinity` against random peptides for that allele. |
-| `processing_score` | `0` to `1` | **Higher is stronger** | Allele-independent estimate of how likely cellular cleavage and transport are to generate this peptide. |
-| `best_allele` | Allele name | — | When scoring a multi-allele genotype (sample), the single allele with the strongest predicted binding for that peptide. |
+`presentation_score`
+: Combines binding affinity and antigen processing. Ranges from 0 to 1.
+  Higher scores indicate stronger predicted presentation.
+
+`presentation_percentile`
+: Ranks the presentation score against those for random natural peptides.
+  Lower is stronger. A rank of 0.5 means the peptide is in the top 0.5%.
+
+`affinity`
+: Predicted binding affinity (IC50) in nM. Lower is stronger. Values below
+  500 nM are typical of binders and values below 50 nM of strong binders.
+
+`affinity_percentile`
+: Ranks affinity against random peptides for the same allele on a scale of
+  0 to 100. Lower is stronger.
+
+`processing_score`
+: Estimates how likely cellular cleavage and transport are to generate the
+  peptide, independently of the allele. Ranges from 0 to 1. Higher is stronger.
+
+`best_allele`
+: The allele in the sample with the strongest predicted binding for the peptide.
 
 ## Which score should I use?
 

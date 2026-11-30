@@ -1,0 +1,18 @@
+/* Keep long setting names and linked filenames readable on narrow screens. */
+.rst-content :is(p, li, dt, td, th) code.literal {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* Comparison tables need columns, but prose inside a cell can wrap. */
+.rst-content .wy-table-responsive table td,
+.rst-content .wy-table-responsive table th {
+    white-space: normal;
+}
+
+@media (max-width: 480px) {
+    .rst-content .wy-table-responsive table td,
+    .rst-content .wy-table-responsive table th {
+        padding: .4em .2em;
+    }
+}

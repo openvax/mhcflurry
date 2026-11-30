@@ -61,12 +61,17 @@ arguments and protein scanning.
 The output has one row for each peptide and each allele or MHC allele set in
 the query. These are the main prediction columns:
 
-| Column | Interpretation |
-|---|---|
-| `mhcflurry_presentation_score` | Combined binding and processing score from 0–1; higher is stronger. |
-| `mhcflurry_affinity` | Predicted binding affinity in nM; lower is stronger. |
-| `mhcflurry_affinity_percentile` | Allele-specific rank from 0–100; lower is stronger. |
-| `mhcflurry_processing_score` | Processing score from 0–1; higher is stronger. |
+`mhcflurry_presentation_score`
+: Combined binding and processing score from 0–1; higher is stronger.
+
+`mhcflurry_affinity`
+: Predicted binding affinity in nM; lower is stronger.
+
+`mhcflurry_affinity_percentile`
+: Allele-specific rank from 0–100; lower is stronger.
+
+`mhcflurry_processing_score`
+: Processing score from 0–1; higher is stronger.
 
 Separate allele arguments request separate predictions. A delimited allele
 list represents one MHC allele set and reports its strongest-binding allele. See

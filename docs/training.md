@@ -6,11 +6,14 @@ before using it for scientific conclusions.
 
 ## Choose a workflow
 
-| Data and goal | Command |
-|---|---|
-| One or a few well-covered alleles | `mhcflurry class1-train-allele-specific-models` |
-| Measurements spanning many alleles | `mhcflurry class1-train-pan-allele-models` |
-| Full retrain, selection, calibration, and evaluation | `mhcflurry train pan-allele-release` |
+One or a few well-covered alleles
+: Run `mhcflurry class1-train-allele-specific-models`.
+
+Measurements spanning many alleles
+: Run `mhcflurry class1-train-pan-allele-models`.
+
+Full retrain, selection, calibration, and evaluation
+: Run `mhcflurry train pan-allele-release`.
 
 The low-level commands fit candidate models. Production ensembles also require
 model selection and percentile calibration; use the release workflow when you

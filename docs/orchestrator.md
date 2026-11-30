@@ -1,62 +1,111 @@
-# Orchestrator architecture
+(orchestrator-architecture)=
+# How training workers run
 
-*Contributor internals guide — end users running MHCflurry do not need to read this.*
+The **orchestrator** is the part of a training command that coordinates all the
+model fits in one run. For example, when you run
+[`mhcflurry class1-train-pan-allele-models`][trainer], the command loads the
+training table once, makes a task for each fit, and decides how many can run at
+the same time. Each worker fits a model. The orchestrator collects the results
+and saves the ensemble.
 
-## Ownership boundary
+(ownership-boundary)=
+## What runs in the parent process?
 
-MHCflurry splits multi-model training into two roles:
+The parent prepares the data that every fit needs (`WORKER_CONTEXT`), including
+the training rows and allele encodings. It chooses the process count and CPU
+thread limits before starting workers. Each worker reads that shared context
+and allocates its own training buffers. A serial run executes the same fit in
+the parent process.
 
-- **Orchestrator (parent process):** parses CLI arguments, loads shared inputs once into `WORKER_CONTEXT`, resolves automatic concurrency and thread budgets before starting workers, and collects returned predictors.
-- **Worker (child or cluster process):** receives `WORKER_CONTEXT` once, builds its own device-resident training buffers, runs `fit()`, and returns the trained predictor. Workers never mutate shared state or set process-wide policy for peers.
+(training-data-residency)=
+## Where does a fit keep its data?
 
-## Training data residency
+During an affinity fit, [`class1_affinity_training_data.py`][buffers] keeps the
+training rows and random negatives on the worker’s device as integer indices.
+Each minibatch selects rows from those tensors. The model converts the indices
+to amino-acid vectors in its forward pass.
 
-- **Affinity `fit()`** is device-resident. `AffinityDeviceTrainingData` (`mhcflurry/class1_affinity_training_data.py`) holds `[random negatives | real training rows]` as integer-index tensors on the active PyTorch device for the lifetime of a `fit()` call. Batches are indexed directly on-device, and the model's embedding layer expands amino-acid indices to BLOSUM62 / PMBEC / physicochemical vectors inside `forward()`. No DataLoader workers are used here.
-- **Random negatives** (`mhcflurry/random_negative_peptides.py`) are sampled independently per worker on its active device and refilled in-place each epoch so real rows are never recopied.
-- **Pretrain streaming (`fit_streaming_batches`)** is the only path that uses a PyTorch `DataLoader` (`dataloader_num_workers`, where `0` runs in-process).
-- **Processing and presentation models** share the same worker-pool orchestration, without the affinity `AffinityDeviceTrainingData` row layout.
+[`random_negative_peptides.py`][negatives] replaces the random negatives each
+epoch. The real training rows stay in place. Only [streaming pretraining][network]
+uses a PyTorch `DataLoader`. Setting its worker count to zero reads batches in
+the fit process. Processing models use their own training buffers.
 
-## Parallelism backends
+(parallelism-backends)=
+## Local and cluster workers
 
-Both backends execute the same worker entry points (`train_model()`, etc.); only the orchestrator branches on `--cluster-parallelism`:
+**Local.** The [worker pool][pool] passes the shared context once to each
+spawned worker. Under `fork`, workers inherit it through copy-on-write.
+The [planner][planning] checks available host memory before copying the context.
+It can read free GPU memory with `nvidia-smi` before the parent initializes CUDA.
 
-| Backend | Implementation | How `WORKER_CONTEXT` is delivered |
-| :--- | :--- | :--- |
-| **Local** | `mhcflurry/parallelism/` (`multiprocessing.Pool`) | Inherited copy-on-write under `fork`; passed once to the worker initializer under `spawn` (capped by deep-sized RAM headroom). |
-| **Cluster** | `mhcflurry/cluster_parallelism.py` (`bsub` / `sbatch` / `sh`) | Serialized to shared storage and deserialized once per cluster job. |
+**Cluster.** With `--cluster-parallelism`, the [cluster runner][cluster] writes
+the context to shared storage and submits jobs using `bsub`, `sbatch`, or `sh`.
+Each job loads it once and runs the same training function as a local worker.
 
-`resolve_local_parallelism_args` is the single pre-fork normalization point: it detects free GPU VRAM via `nvidia-smi` (without initializing CUDA in the parent), honors container cgroup RAM limits, caps `--num-jobs`, and hoists `TORCHINDUCTOR_COMPILE_THREADS` before spawning workers.
+(auto-tuned-hardware-knobs)=
+## How many fits run at once?
 
-## Auto-tuned hardware knobs
-
-Pass `auto` (the default in release recipes) to size concurrency from detected hardware; pass an explicit integer to pin concurrency (automatic probes never override explicit CLI values):
-
-- **`--max-workers-per-gpu auto`** (`auto_max_workers_per_gpu`): packs estimated per-worker VRAM working sets into free VRAM after a 10% (min 1 GiB) shared reserve, bounded by host RAM and vCPUs. Before affinity or processing training starts, a one-worker resource probe runs a bounded epoch per distinct architecture to measure peak CUDA + RSS usage and tighten the automatic plan if needed (also warming the local `torch.compile` cache when enabled). Automatic CPU/MPS runs execute serially in the parent process.
-- **`--num-jobs auto`** (`auto_num_jobs`): resolves to `gpus × max_workers_per_gpu`.
-- **`--dataloader-num-workers auto`** (`auto_dataloader_num_workers`): applies only to pretrain streaming (`fit_streaming_batches`), sizing DataLoader children from per-fit vCPUs and RAM (capped at `4` by default, `0` when serial or tight on CPU/RAM).
-
-When the training probe reports incomplete phase or memory measurements,
-automatic packing falls back to one worker per GPU. See {doc}`auto_sizing_audit`
-for the decision record and hardware test matrix.
+- `--num-jobs auto` chooses the total number of workers. Local automatic CPU
+  and MPS training runs serially.
+- `--max-workers-per-gpu auto` limits the fits sharing each GPU. For affinity
+  and processing training the parent probes one worker per distinct
+  architecture. Incomplete measurements limit automatic packing to one worker
+  per GPU. See {doc}`auto_sizing_audit` to inspect a run.
+- `--dataloader-num-workers auto` sets the number of child processes that
+  supply streaming pretraining batches to each fit. The default ceiling is
+  four. A serial run or tight CPU or memory budget can reduce it to zero.
 
 ### Expert environment overrides
 
-| Environment variable | Default | Effect |
-| :--- | :--- | :--- |
-| `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB` | unset | Supply a per-worker VRAM estimate (GiB) when the planner has none. |
-| `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_HARD_CAP` | unset | Ceiling on auto-selected workers per GPU. |
-| `MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB` | auto-detect | Comma-separated free VRAM override per GPU (for tests or hidden `nvidia-smi`). |
-| `MHCFLURRY_AUTO_DATALOADER_HARD_CAP` | `4` | Ceiling on auto-selected pretrain DataLoader children per fit worker. |
-| `MHCFLURRY_FAIL_ON_TRAINING_BATCH_SHRINK` | `0` (`1` in release) | Fail instead of shrinking an oversized affinity minibatch. |
-| `MHCFLURRY_TORCH_COMPILE` / `MHCFLURRY_TORCH_COMPILE_LOSS` | `0` / `1` | Opt into `torch.compile` (and optionally disable compiled losses). |
-| `TORCHINDUCTOR_COMPILE_THREADS` | `auto` | Hoisted by the orchestrator to avoid `N × cpu_count()` compile threads. |
-| `MHCFLURRY_CLUSTER_WORKERS_PER_NODE` | unset | Fair-share CPU divisor when a cluster scheduler packs multiple jobs per node. |
+`MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_PER_WORKER_GB`
+: Supply a per-worker GPU memory estimate in GiB when the planner has none.
+  Unset by default.
 
-## Key modules
+`MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_HARD_CAP`
+: Set an upper limit on automatic workers per GPU. Unset by default.
 
-- `mhcflurry/parallelism/` — local worker pool, VRAM/RAM/CPU sizing, and compile-thread hoisting
-- `mhcflurry/workload_planning.py` — analytic and probe-based memory envelopes
-- `mhcflurry/cluster_parallelism.py` — cluster submission and result collection
-- `mhcflurry/class1_affinity_training_data.py` — `AffinityDeviceTrainingData` device-resident buffers
-- `mhcflurry/random_negative_peptides.py` — worker-local random-negative pooling
-- `mhcflurry/common.py` — `filter_canonicalizable_alleles` shared across selection and calibration
+`MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB`
+: Supply free memory in GiB when GPU memory detection is unavailable. Use a
+  single value or a comma-separated list. By default, the planner measures it.
+
+`MHCFLURRY_AUTO_DATALOADER_HARD_CAP`
+: Limit pretraining data-loader children per fit. Defaults to `4`.
+
+`MHCFLURRY_FAIL_ON_TRAINING_BATCH_SHRINK`
+: Set to `1` to stop a run if the affinity minibatch must shrink. Defaults to
+  `0` for ordinary runs and `1` in the release workflow.
+
+`MHCFLURRY_TORCH_COMPILE`
+: Set to `1` to use `torch.compile` on CUDA. Defaults to `0`.
+
+`MHCFLURRY_TORCH_COMPILE_LOSS`
+: Set to `0` to exclude the loss from compilation. Defaults to `1`.
+
+`TORCHINDUCTOR_COMPILE_THREADS`
+: Defaults to `auto`. The parent sets the compile-thread budget before workers
+  start so that each worker does not start a full set of compiler threads.
+
+`MHCFLURRY_CLUSTER_WORKERS_PER_NODE`
+: Set this to the number of jobs sharing a cluster node to divide its CPUs
+  among those jobs. Unset by default.
+
+(key-modules)=
+## Where to change the code
+
+- [`train_pan_allele_models_command.py`][trainer] constructs tasks, runs fits,
+  and saves their results.
+- [`workload_planning.py`][workload] estimates resource use.
+  [`phase_resources.py`][phases] calculates the final worker limits.
+- [`common.py`][common] defines `filter_canonicalizable_alleles`, used by model
+  selection and calibration.
+
+[trainer]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/cli/train_pan_allele_models_command.py
+[buffers]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/class1_affinity_training_data.py
+[negatives]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/random_negative_peptides.py
+[network]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/class1_neural_network.py
+[pool]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/parallelism/worker_pool.py
+[planning]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/parallelism/planning.py
+[cluster]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/cluster_parallelism.py
+[workload]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/workload_planning.py
+[phases]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/parallelism/phase_resources.py
+[common]: https://github.com/openvax/mhcflurry/blob/master/mhcflurry/common.py
