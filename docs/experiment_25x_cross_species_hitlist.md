@@ -1,14 +1,29 @@
 # Experiment 2026-11-25: Cross-species `hitlist` validation & `mhcseqs` training parity
 
-**Date:** 2026-11-25
-**Software:** `mhcflurry 2.5.x`, frozen `2.3.0` weights (`models_class1_presentation`), [`mhcseqs`](https://github.com/pirl-unc/mhcseqs) `2.12.x` (curated vertebrate MHC sequence database and structural aligner), [`mhcgnomes`](https://github.com/pirl-unc/mhcgnomes) `3.77–3.81` (cross-species MHC allele-name parser)
-**Goal:** Quantify (1) vertebrate species expansion from `mhcseqs`, (2) zero-shot Class I Affinity and Presentation (with real source-protein flanking sequences) on previously unseen species in [`hitlist`](https://github.com/pirl-unc/hitlist) (an open benchmark corpus of MHC binding and mass-spectrometry elution datasets) and IEDB, and (3) controlled A/B pan-allele training parity before migrating `downloads-generation/allele_sequences/GENERATE.sh` to `mhcseqs`.
+We asked three questions:
 
-*(For a unified plain-English overview with downloadable PDF, see {doc}`whitepaper_25x_cross_species`; for installation and usage recipes, see {doc}`cross_species_validation`.)*
+1. For how many additional species does `mhcseqs` supply MHC class I sequences?
+2. How well do the released weights rank peptides from species absent from
+   training? We used binding and mass-spectrometry data from
+   [Hitlist](https://github.com/pirl-unc/hitlist) and the Immune Epitope Database
+   (IEDB). Where source proteins were available, we also tested presentation
+   predictions with the amino acids on either side of each peptide.
+3. Would switching the source of allele sequences change the results of
+   pan-allele training? We compared runs before changing the sequence-generation script.
+
+The November 25, 2026 experiment used MHCflurry 2.5.x and the released
+2.3.0 presentation weights (`models_class1_presentation`).
+[`mhcseqs`](https://github.com/pirl-unc/mhcseqs) 2.12.x supplied the MHC
+sequences and alignments. [`mhcgnomes`](https://github.com/pirl-unc/mhcgnomes)
+3.77–3.81 parsed the allele names.
+
+For the full report and PDF, see {doc}`whitepaper_25x_cross_species`.
+To score a new allele, see {doc}`cross_species_validation`.
 
 ---
 
-## 1. Taxonomic expansion & `hitlist` validation data landscape
+(taxonomic-expansion-hitlist-validation-data-landscape)=
+## 1. Which species have sequences, and which have evaluation data?
 
 Complete Class I binding-groove coverage expands from **47 species** (only **10 species / 308 alleles** trained in `2.3.0`) to **227 species** in `mhcseqs 2.12` (**231 union**, **26,549 complete grooves**, **+184 net new vertebrate species** across 14 clades): bony fish `2→53 (+51)`, birds `1→42 (+41)`, other mammals `0→28 (+28)`, reptiles `0→17 (+17)`, amphibians `0→17 (+17)`, rodents `2→15 (+13)`, marsupials `0→7 (+7)`, sharks & rays `0→4 (+4)`, bats `0→4 (+4)`, and cetaceans `0→2 (+2)`.
 

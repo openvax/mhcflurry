@@ -120,10 +120,8 @@ See {doc}`evaluation` for the workflow and output layout.
     :prog: mhcflurry eval paper-figures render
 ```
 
-### Other evaluation workflows
-
-`mhcflurry eval` also contains specialized workflows for release experiments
-and external-predictor comparisons.
+(other-evaluation-workflows)=
+### List all `mhcflurry eval` commands
 
 ```{command-output} mhcflurry eval --help
 :nostderr:

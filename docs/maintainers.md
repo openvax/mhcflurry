@@ -46,16 +46,11 @@ and optional deployment. Deployment is never enabled by default.
 
 ## Training internals
 
-- {doc}`affinity_dual_checkpoint_workflow` covers `--save-all-checkpoints` and
-  comparing terminal against minimum-validation-loss weights.
-- {doc}`processing_preparation_acceleration` describes how `mhcflurry train
-  processing-data` builds affinity-matched negatives with resumable artifacts.
-- {doc}`probabilistic_processing_matching` specifies the seeded
-  without-replacement negative-matching contract.
-- {doc}`presentation_percentile_calibration` documents the shared
-  `CompactPercentRankTransform` budget for presentation calibration.
-- {doc}`saved_candidate_evaluation` evaluates a completed training run with
-  `mhcflurry eval saved-candidate`, without retraining.
+- {doc}`affinity_dual_checkpoint_workflow` shows how to save and compare both checkpoints.
+- {doc}`processing_preparation_acceleration` explains how to resume an interrupted run.
+- {doc}`probabilistic_processing_matching` explains how each observed peptide gets its comparison peptides.
+- {doc}`presentation_percentile_calibration` describes how raw presentation scores become percentile ranks.
+- {doc}`saved_candidate_evaluation` shows how to evaluate a completed training run.
 
 ```{toctree}
 :maxdepth: 1

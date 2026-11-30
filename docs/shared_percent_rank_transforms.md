@@ -1,14 +1,15 @@
 # Percentile calibration for all predictors
 
-Affinity, processing, and presentation share two implementations:
-{class}`~mhcflurry.HistogramPercentRankTransform` preserves the historical
-histogram lookup; {class}`~mhcflurry.CompactPercentRankTransform` uses a
-continuous, compact approximation to the reference distribution.
+Calibration tells you where a peptide’s score falls among scores for a set
+of reference peptides. Each predictor saves that mapping alongside its weights.
+Loading a model uses its saved mapping. Recalibrating it changes the percentile
+ranks while preserving the weights and raw scores.
 
-New predictor calibration defaults to compact, starting with **64 knots** and
-allowing **128 only when background validation justifies it**. Loading an
-existing predictor preserves its saved calibration, including public models.
-Calibration changes neither neural-network weights nor raw prediction scores.
+New calibrations use a continuous curve defined by points called *knots*
+({class}`~mhcflurry.CompactPercentRankTransform`). The predictor starts with
+64 knots and can use 128 if the larger curve fits held-out reference scores
+better. Older models can use a histogram lookup
+({class}`~mhcflurry.HistogramPercentRankTransform`).
 
 ## What a percentile means
 
@@ -73,9 +74,11 @@ coordinates nearest that endpoint, rather than just the last knot interval.
 Those extrapolated percentiles are model-based estimates: continuity does not
 establish the accuracy of frequencies in a sparsely observed tail.
 
-## Choosing 64 versus 128
+(choosing-64-versus-128)=
+## When does calibration use 128 knots instead of 64?
 
-There are two distinct APIs:
+You can set the number of points on the calibration curve yourself or let
+the predictor choose:
 
 - Low-level `CompactPercentRankTransform(...).fit(scores, num_knots=64)` fits
   the specified budget directly, without automatic selection.

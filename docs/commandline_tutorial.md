@@ -24,10 +24,13 @@ directory. Use `info` to list available bundles and `path` to locate one:
 See {doc}`model_downloads` to browse releases and select historical weights
 with `--model-release`.
 
-## Predict peptides
+(predict-peptides)=
+## Score peptides from a CSV
 
-`mhcflurry predict` scores peptides with their MHC alleles and N/C source-protein
-flanks. The example CSV contains windows from `example.fasta`:
+Each row tells `mhcflurry predict` which peptide to score and which MHC
+alleles to test it against. If you know the amino acids immediately before and after the
+peptide in its source protein, include them in `n_flank` and `c_flank`.
+The example file contains two peptides from the proteins in [example.fasta](example.fasta).
 
 ```{literalinclude} /example-peptides.csv
 :language: text
@@ -76,14 +79,19 @@ with `NaN` predictions instead.
 
 MHCflurry treats each allele argument or CSV cell as one query. Delimiters
 inside a query (`;`, `,`, or whitespace) combine alleles into one MHC allele set;
-separate command-line arguments remain separate queries.
+separate command-line arguments remain separate queries. In the examples
+below, P1 and P2 stand for two peptide sequences.
 
 | Input | Meaning |
 |---|---|
 | `--alleles A0201 A0301 --peptides P1 P2` | Four independent allele–peptide rows. |
-| `--alleles 'A0201;A0301' --peptides P1 P2` | Two MHC allele set–peptide rows; `best_allele` identifies the stronger allele. |
+| `--alleles 'A0201;A0301' --peptides P1 P2` | Two rows, one per peptide. Each peptide is scored against both alleles. |
 | CSV rows `P1,A0201` and `P1,A0301` | Two independent rows. |
-| CSV row `P1,A0201;A0301` | One MHC allele set row with the strongest allele reported. |
+| CSV row `P1,A0201;A0301` | One row for P1, scored against both alleles. |
+
+For each peptide, `mhcflurry_best_allele` identifies the allele in the set
+with the lowest predicted binding affinity in nM (IC50). The Python result
+calls this column `best_allele`.
 
 `mhcflurry predict-scan` uses the same rule: each `--alleles` argument names
 one sample. A quoted comma-separated panel is scored as one group and reports

@@ -60,9 +60,8 @@ models' training, development and selection lineage. Peptide–MHC exclusion alo
 does not prove this. See {doc}`training_provenance` for the audit command,
 shared-cohort export, and limitations of historical and external evidence.
 
-For canine DLA evidence, see {doc}`dla_validation`. The `eval allele-capabilities`
-and `eval dla` commands bind their reports to exact model files and keep
-executable predictions separate from independently validated performance.
+For canine alleles, {doc}`dla_validation` shows how to check which peptide
+lengths your weights can score and what independent validation is available.
 
 ## Paper-style figures
 

@@ -1,16 +1,18 @@
 # Processing data preparation
 
-`mhcflurry train processing-data` prepares affinity-matched negative peptides
-with bounded CPU/scoring overlap and resumable, checksummed artifacts. The
-matching contract is described in {doc}`probabilistic_processing_matching`.
+`mhcflurry train processing-data` prepares negative examples for training.
+It draws candidate peptides, predicts their binding affinities, and matches
+them to observed peptides using the rules in {doc}`probabilistic_processing_matching`.
 
-## Execution and saved artifacts
+(execution-and-saved-artifacts)=
+## What gets saved if a run stops?
 
-Each sample is a resumable workflow. CPU stages sample candidate windows and
-save scored rounds while a single scoring owner per process runs the affinity
-predictor. The default pipeline depth is three; use
-`--preparation-pipeline-depth 1` for serial stages. Sample seeds derive from the
-master seed and sample identity, so scheduling does not change candidate draws.
+The command saves each round of scored candidates separately for each sample.
+On restart it can reuse those rounds. CPU workers draw candidates while
+one affinity predictor per process scores them. The default pipeline depth
+is three. Set `--preparation-pipeline-depth 1` to run the stages in sequence.
+The seed for each sample depends on the master seed and the sample ID, so
+changing the scheduling preserves the same candidate draws.
 
 `ProcessingProteome` encodes proteins once per worker. `ProteinWindows` keeps
 sampled positions and peptide identities numeric; `NumericCandidatePool`
@@ -20,10 +22,9 @@ saved tables. `NumericSequences.aligned_tensor()` and
 inputs on CPU, MPS or CUDA. This strict, single-allele API uses the existing
 networks and log-affinity ensemble aggregation. Sampling remains on the CPU.
 
-Each scored round is saved before matching or expansion. An insufficient pool
-triggers additional draws for unresolved peptide lengths, within the configured
-round limit. Completion is recorded only after matched outputs and their hashes
-are saved. Errors retain committed rounds; they do not publish a completed sample.
+If a sample has too few matches at a given peptide length, the command draws
+more candidates of that length, up to the configured round limit. It marks a
+sample complete once it has saved the matches and their checksums.
 
 Use `--resume` for the same output or `--resume-matching-dir PRIOR.matching`
 when creating a new output. Resume checks input/reference hashes, matching policy,

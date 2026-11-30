@@ -114,7 +114,7 @@ networks. The separately trained long-flank ensemble is a diagnostic and is not
 used in that full predictor. The saved presentation-percentile mapping preserves
 the raw-score AP, PPV@N and AUROC on the complete revised cohort.
 
-[Download tables and source data (.tar.gz)](https://github.com/openvax/mhcflurry/releases/download/2.3.0/model-comparison.20260928-v4.tar.gz).
+[Download aggregate results and figure-generation code (.tar.gz)](https://github.com/openvax/mhcflurry/releases/download/2.3.0/model-comparison.20260928-v4.tar.gz).
 The archive holds full-precision aggregate tables, rendering code, and a
 separately labeled prerelease component comparison.
 
