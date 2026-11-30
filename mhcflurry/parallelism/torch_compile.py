@@ -235,72 +235,10 @@ def hoist_torchinductor_compile_threads(args, phase="production"):
         file=sys.stderr,
     )
 
-_COMPILE_KEY_HYPERPARAMS = (
-    "layer_sizes",
-    "topology",
-    "dropout_probability",
-    "batch_normalization",
-    "activation",
-    "output_activation",
-    "peptide_dense_layer_sizes",
-    "allele_dense_layer_sizes",
-    "peptide_allele_merge_method",
-    "peptide_allele_merge_activation",
-    "locally_connected_layers",
-    "peptide_amino_acid_encoding",
-    "peptide_amino_acid_encoding_torch",
-    "peptide_encoding",
-    "num_outputs",
-    "loss",
-    "convolutional_filters",
-    "convolutional_kernel_size",
-    "convolutional_activation",
-    "post_convolutional_dense_layer_sizes",
-    "convolutional_kernel_l1_l2",
-    "n_flank_length",
-    "c_flank_length",
-)
-
-
-def _arch_compile_key(hyperparameters):
-    """Stable fingerprint for hyperparameters that change the compile graph.
-
-    Two work items with the same key produce the same torch.compile graph
-    and therefore share an on-disk compile cache entry; warming one warms
-    both. Hyperparameters that only affect optimization or regularization
-    (learning rate, L1/L2 reg, max_epochs, patience, ...) are excluded —
-    they're applied outside the compiled forward / loss closure.
-    """
-    import json
-    return json.dumps(
-        {k: hyperparameters.get(k) for k in _COMPILE_KEY_HYPERPARAMS},
-        sort_keys=True,
-        default=str,
-    )
-
-
-_RESOURCE_KEY_HYPERPARAMS = _COMPILE_KEY_HYPERPARAMS + (
-    "minibatch_size",
-    "validation_batch_size",
-    "validation_split",
-    "fit_tensor_residency",
-    "optimizer",
-    "random_negative_rate",
-    "random_negative_constant",
-    "random_negative_method",
-    "random_negative_pool_epochs",
-    "train_data",
-)
-
-
 def _resource_probe_key(hyperparameters):
-    """Stable fingerprint for parameters that can change peak resources."""
+    """Distinguish all configured architectures, including newly added options."""
     import json
-    return json.dumps(
-        {k: hyperparameters.get(k) for k in _RESOURCE_KEY_HYPERPARAMS},
-        sort_keys=True,
-        default=str,
-    )
+    return json.dumps(hyperparameters, sort_keys=True)
 
 
 def run_single_worker_resource_probe(
@@ -326,28 +264,31 @@ def run_single_worker_resource_probe(
     """
     if not work_items:
         return None
+    from .phase_resources import PhaseResourceEnvelope
+    args.phase_envelopes = [PhaseResourceEnvelope("training")]
     resolve_local_parallelism_args(args)
     if getattr(args, "cluster_parallelism", False):
         return None
-    if int(getattr(args, "num_jobs", 0) or 0) <= 1:
+    if int(getattr(args, "num_jobs", 0) or 0) == 0:
         return None
     if os.environ.get("MHCFLURRY_RESOURCE_PROBE", "1") == "0":
         return None
     compile_enabled = _torch_compile_enabled()
 
     backend = normalize_pytorch_backend(getattr(args, "backend", "auto") or "auto")
-    if backend in ("cpu", "mps"):
+    if backend in ("cpu", "mps") or not getattr(args, "gpus", 0):
         return None
 
-    seen_keys = set()
-    unique_warmup_items = []
+    representatives = {}
+    folds = (constant_data or {}).get("folds_df")
+    fold_sizes = folds.sum().to_dict() if folds is not None else {}
     for item in work_items:
         hp = item.get("hyperparameters") or {}
         key = _resource_probe_key(hp)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        unique_warmup_items.append(item)
+        size = fold_sizes.get("fold_%s" % item.get("fold_num"), 0)
+        if key not in representatives or size > representatives[key][0]:
+            representatives[key] = (size, item)
+    unique_warmup_items = [item for _, item in representatives.values()]
 
     if not unique_warmup_items:
         return None
@@ -422,8 +363,7 @@ def run_single_worker_resource_probe(
             report = warmup_pool.apply(
                 _run_resource_probe_item, (work_function, item_for_worker)
             )
-            if report:
-                reports.append(report)
+            reports.append(report or {})
         warmup_pool.close()
         warmup_pool.join()
         warmup_pool = None
@@ -434,7 +374,24 @@ def run_single_worker_resource_probe(
             ),
             file=sys.stderr,
         )
+        args.resource_probe_reports = reports
         refine_local_parallelism_from_warmup(args, reports)
+        envelopes = []
+        for item, report in zip(unique_warmup_items, reports, strict=True):
+            report["work_item"] = item.get("work_item_name", "training")
+            report["hyperparameters"] = item.get("hyperparameters", {})
+            measured = bool(report.get("full_phase") and report.get("driver_samples")
+                            and report.get("driver_peak_bytes"))
+            peak = max(report.get("driver_peak_bytes", 0),
+                       report.get("cuda_process_peak_estimate_bytes") or 0)
+            envelopes.append(PhaseResourceEnvelope(
+                item.get("work_item_name", "training"),
+                resident_bytes=int(report.get("driver_resident_bytes") or 0) if measured else 0,
+                peak_bytes=int(peak * 1.15) if measured else 0,
+                host_bytes=int(report.get("host_peak_rss_bytes") or 0),
+                provenance="measured" if measured else "unknown",
+            ))
+        args.phase_envelopes = envelopes
     finally:
         if warmup_pool is not None:
             warmup_pool.terminate()

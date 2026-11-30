@@ -60,3 +60,36 @@ def test_pool_caps_known_work_before_spawn_and_records_final_decision(tmp_path, 
     assert report["num_jobs"] == launch["num_jobs"]
     assert report["work_items"] == 4
     assert report["worker_budget_bytes"] == launch["device_memory_budget_bytes"]
+
+
+@pytest.mark.parametrize("full_phase,samples,expected", [
+    (True, 3, "measured"), (False, 3, "unknown"), (True, 0, "unknown"),
+])
+def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase, samples, expected):
+    from mhcflurry.parallelism import planning, torch_compile
+
+    args = Namespace(num_jobs="auto", max_workers_per_gpu="auto", backend="gpu", gpus=1,
+                     max_tasks_per_worker=None, worker_log_dir=str(tmp_path))
+    monkeypatch.setenv("MHCFLURRY_AUTO_MAX_WORKERS_PER_GPU_FREE_VRAM_GB", "40")
+    monkeypatch.setenv("MHCFLURRY_SYSTEM_AVAILABLE_RAM_GB", "512")
+    monkeypatch.setenv("MHCFLURRY_SYSTEM_RAM_GB", "512")
+    monkeypatch.setattr(planning.os, "cpu_count", lambda: 64)
+    planning.resolve_local_parallelism_args(args, workload_name="affinity_training", per_worker_gb=2)
+
+    class ProbePool:
+        def apply(self, func, args):
+            return dict(full_phase=full_phase, driver_samples=samples, driver_peak_bytes=5 * GIB)
+
+        def close(self):
+            pass
+
+        def join(self):
+            pass
+
+    monkeypatch.setattr(torch_compile, "worker_pool_with_gpu_assignments", lambda **kw: ProbePool())
+    torch_compile.run_single_worker_resource_probe(args, [{"hyperparameters": {}}], lambda: None)
+    result = planning.finalize_pool_plan(args, work_items=24)
+    assert result["phases"][0]["provenance"] == expected
+    assert result["max_workers_per_gpu"] == (6 if expected == "measured" else 1)
+    assert result["probe_reports"][0]["driver_samples"] == samples
+    assert json.loads((tmp_path / "sizing-affinity_training.json").read_text()) == result

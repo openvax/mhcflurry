@@ -384,7 +384,7 @@ def run_class1_presentation_predictor(args, peptides):
     start = time.time()
     print("Generating predictions")
     worker_pool = None
-    if serial_run:
+    if serial_run or not work_items:
         print("Running in serial.")
         results = (
             do_class1_presentation_percent_rank_scores(**item)
@@ -400,7 +400,7 @@ def run_class1_presentation_predictor(args, peptides):
             clear_constant_data=True)
     else:
         worker_pool = worker_pool_with_gpu_assignments_from_args(
-            args,
+            args, num_work_items=len(work_items),
             # Workers pin to GPUs via CUDA_VISIBLE_DEVICES. Force spawn so
             # they don't inherit any PyTorch / CUDA state from the parent,
             # matching predict / predict-scan.
@@ -593,7 +593,7 @@ def run_class1_affinity_predictor(args, peptides):
             work_items.append({"alleles": []})
         work_items[-1]['alleles'].append(allele)
 
-    if serial_run:
+    if serial_run or not work_items:
         # Serial run
         print("Running in serial.")
         results = (
@@ -610,7 +610,7 @@ def run_class1_affinity_predictor(args, peptides):
             clear_constant_data=True)
     else:
         worker_pool = worker_pool_with_gpu_assignments_from_args(
-            args,
+            args, num_work_items=len(work_items),
             # Same CUDA-fork-safety rationale as the presentation path above.
             start_method="spawn",
             worker_context_module=__name__,

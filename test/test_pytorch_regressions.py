@@ -486,6 +486,11 @@ def test_cuda_worker_budget_uses_total_entitlement_not_free_divided_twice(
 
     monkeypatch.setenv(
         "MHCFLURRY_DEVICE_MEMORY_BUDGET_BYTES", str(5 * gib))
+    monkeypatch.setenv("MHCFLURRY_MAX_WORKERS_PER_GPU", "4")
+    stale_hint = pytorch_sizing.device_memory_budget(
+        torch.device("cuda"), num_workers_per_gpu=12)
+    assert stale_hint.worker_entitlement_bytes == 5 * gib
+
     occupied_at_launch = pytorch_sizing.device_memory_budget(
         torch.device("cuda"), num_workers_per_gpu=4)
     assert occupied_at_launch.worker_entitlement_bytes == 5 * gib

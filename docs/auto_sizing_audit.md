@@ -29,6 +29,23 @@ ownership and implementation boundaries.
    restoring an unverified analytic value. Explicit batches are unchanged, and
    elastic halving remains the final allocator-specific safety net.
 
+## Inspecting a launch
+
+Training and selection write `sizing-<workload>.json` beside the output models
+when local parallelism is resolved for serial execution or a worker pool starts.
+Calibration uses the model directory. Set
+`MHCFLURRY_SIZING_DIR` to collect the records in another directory.
+The JSON records available bytes at launch, the shared reserve, phase
+estimates, probe observations, task count, final pool size and worker budget.
+
+The isolated training worker takes one optimizer step with the configured
+minibatch and runs the production validation reduction. Affinity pretraining,
+when configured, also runs one streaming step and its validation. The worker
+samples its process memory with `nvidia-smi` during the fit and records the
+driver peak alongside the allocator high-water mark. A missing driver
+measurement or incomplete fit restricts automatic packing to one worker per
+GPU. The same fallback applies when only the calibration cache size is known.
+
 ## Hardware validation matrix
 
 The autosizer tests machine *characteristics*, not accelerator names. A label

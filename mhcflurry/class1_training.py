@@ -22,6 +22,7 @@ import numpy
 import pandas
 import torch
 
+from .pytorch_sizing import RESOURCE_PROBE_ACTIVE
 from .allele_encoding import AlleleEncoding
 from .class1_affinity_training_data import AffinityDeviceTrainingData
 from .encodable_sequences import EncodableSequences
@@ -1202,6 +1203,8 @@ def iter_device_training_batches(
     eager_network,
 ):
     """Yield full compiled batches followed by an optional eager tail batch."""
+    if RESOURCE_PROBE_ACTIVE.get():
+        train_indices_dev_full = train_indices_dev_full[:batch_size]
     n_train_epoch = int(train_indices_dev_full.shape[0])
     full_batch_count = (n_train_epoch // batch_size) * batch_size
     if full_batch_count > 0:

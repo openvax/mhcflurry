@@ -18,6 +18,7 @@ import math
 import os
 import subprocess
 import sys
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from .memory_budget import (
@@ -26,6 +27,8 @@ from .memory_budget import (
     memory_reserve_bytes,
     usable_memory_bytes,
 )
+
+RESOURCE_PROBE_ACTIVE = ContextVar("resource_probe_active", default=False)
 
 DEFAULT_PREDICT_BATCH_SIZE = "auto"
 AUTO_BATCH_MAX_ROWS = sys.maxsize
@@ -523,6 +526,9 @@ def device_memory_budget(
                 or not 0 < free_memory_fraction <= 1):
             raise ValueError("free_memory_fraction must be in (0, 1]")
 
+    launch_budget = _nonnegative_env_bytes("MHCFLURRY_DEVICE_MEMORY_BUDGET_BYTES")
+    if device.type == "cuda" and launch_budget is not None:
+        workers = env_workers_per_gpu(default=workers)
     free = int(free_device_memory_bytes(device))
     total = free
     process_bytes = 0
@@ -576,10 +582,10 @@ def device_memory_budget(
             int(total * free_memory_fraction),
         )
     entitlement = spendable // workers
-    launch_budget = _nonnegative_env_bytes(
-        "MHCFLURRY_DEVICE_MEMORY_BUDGET_BYTES")
-    if launch_budget is not None:
-        entitlement = min(entitlement, launch_budget)
+    if launch_budget is not None and device.type == "cuda":
+        # Managed workers already own a launch-time share. Some callers
+        # prepared their batch hints before the pool applied its final caps.
+        entitlement = min(launch_budget, entitlement)
     available = min(
         max(free, 0),
         max(entitlement - max(process_bytes, 0), 0),
