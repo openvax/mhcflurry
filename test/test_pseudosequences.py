@@ -941,3 +941,23 @@ def test_issue_294_specific_allele_normalization_and_recovery(tmp_path):
     resolved = canonicalize_allele_series(all_12, list(built.keys()))
     missing = [raw for raw, key in zip(all_12, resolved) if key is None or key not in built]
     assert missing == [], f"Unrecovered #294 alleles: {missing}"
+
+
+def test_fragment_status_beta1_only_fallback_rejected_by_default():
+    rows = [
+        {
+            "two_field_allele": "HLA-A*02:01",
+            "mhc_class": "I",
+            "groove1": HLA_A0201_GROOVE1,
+            "groove2": HLA_A0201_GROOVE2,
+            "groove_status": "beta1_only_fallback",
+        }
+    ]
+    built = build_pseudosequences_from_mhcseqs(
+        rows=rows, length=39, normalize_alleles=True, include_fragments=False
+    )
+    assert built == {}
+    built_with_frags = build_pseudosequences_from_mhcseqs(
+        rows=rows, length=39, normalize_alleles=True, include_fragments=True
+    )
+    assert built_with_frags["HLA-A*02:01"] == HLA_A0201_EXPECTED_39AA
