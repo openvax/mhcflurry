@@ -239,6 +239,16 @@ def _normalize_endpoint(value: Any) -> str:
     if upper in ("IC50", "KD", "EC50"):
         return upper
     lower = text.lower()
+    producer_endpoints = {
+        "half maximal inhibitory concentration (ic50)": "IC50",
+        "dissociation constant kd": "KD",
+        "half maximal effective concentration (ec50)": "EC50",
+        "half life": "stability_t_half",
+        "50% dissociation temperature": "stability_tm",
+        "melting temperature": "stability_tm",
+    }
+    if lower in producer_endpoints:
+        return producer_endpoints[lower]
     if lower in ("t_half", "half_life", "half-life", "stability_t_half"):
         return "stability_t_half"
     if lower in ("tm", "melting_temp", "stability_tm"):
@@ -577,11 +587,11 @@ def adapt_affinity_table(
             value_nm, inequality = _QUALITATIVE_TO_AFFINITY_NM["Positive"]
             measurement_type = "qualitative"
         elif kind in {"binding", "affinity", "stability", ""}:
-            endpoint = _normalize_endpoint(
-                _first_nonempty_text(
-                    row, "assay_endpoint", "measurement_kind", default="IC50"
-                )
+            endpoint_text = _first_nonempty_text(
+                row, "assay_endpoint", "measurement_kind", "response_measured",
+                default="" if "response_measured" in row else "IC50"
             )
+            endpoint = _normalize_endpoint(endpoint_text) if endpoint_text else ""
             if endpoint in STABILITY_ENDPOINTS and not allow_stability_as_affinity:
                 exclusions["stability_endpoint_excluded"] += 1
                 continue
@@ -589,14 +599,13 @@ def adapt_affinity_table(
                 exclusions["unsupported_endpoint"] += 1
                 continue
 
-            raw_val = row.get("value_nm")
-            if raw_val is None or (isinstance(raw_val, float) and numpy.isnan(raw_val)):
-                raw_val = row.get("measurement_value")
-            has_numeric = raw_val is not None and not (
-                isinstance(raw_val, float) and numpy.isnan(raw_val)
-            )
-            if has_numeric:
-                units = _first_nonempty_text(row, "measurement_units", default="nM")
+            raw_val = _first_nonempty_text(row, "value_nm", "measurement_value")
+            default_units = "nM"
+            if not raw_val:
+                raw_val = _normalize_text(row.get("quantitative_value"))
+                default_units = ""  # Raw producer measurements need explicit units.
+            if raw_val:
+                units = _first_nonempty_text(row, "measurement_units", default=default_units)
                 if units.lower() != "nm":
                     raise ValueError(
                         "Affinity row %r has non-nM units %r; convert to linear nM "
@@ -615,7 +624,7 @@ def adapt_affinity_table(
                     "quantitative" if inequality == "=" else "censored_quantitative"
                 )
             else:
-                qual = _normalize_text(row.get("qualitative"))
+                qual = _first_nonempty_text(row, "qualitative", "qualitative_measurement")
                 if not include_qualitative or qual not in _QUALITATIVE_TO_AFFINITY_NM:
                     exclusions["missing_or_excluded_qualitative"] += 1
                     continue

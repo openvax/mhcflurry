@@ -611,3 +611,23 @@ def test_identities_join_validation_errors():
     missing_id = identities_df.iloc[1:].reset_index(drop=True)
     with pytest.raises(ValueError, match="absent from identities table"):
         adapt_affinity_table(training_df, missing_id)
+
+
+def test_producer_binding_export_support_and_values(tmp_path):
+    training = pandas.DataFrame({
+        "evidence_row_id": ["a", "b", "c", "d", "e"],
+        "mhc_restriction": "HLA-A*02:01", "evidence_kind": "binding",
+        "peptide": "AAAAAAAA", "measurement_units": "nM",
+        "response_measured": ["half maximal inhibitory concentration (IC50)"] * 3
+        + ["dissociation constant KD", "off rate"],
+        "quantitative_value": [12.5, 50, 5000, 100, 25],
+        "measurement_inequality": ["=", "<", ">", "=", "="],
+    })
+    ids = training[["evidence_row_id"]]
+    bundle = _write_synthetic_bundle(tmp_path, training, ids)
+    report = run_bundle_preflight(bundle, table_reader=_json_table_reader)
+    assert report["tasks"]["affinity"]["support_counts"]["by_endpoint"] == {"IC50": 3, "KD": 1}
+    frame = adapt_affinity_table(training).frame
+    assert frame.measurement_value.tolist() == [12.5, 50, 5000, 100]
+    assert frame.measurement_inequality.tolist() == ["=", "<", ">", "="]
+    assert frame.measurement_units.tolist() == ["nM"] * 4
