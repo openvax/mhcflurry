@@ -774,7 +774,15 @@ def num_workers_per_gpu_from_args(args):
     return resolved_int(value, "max_workers_per_gpu")
 
 
-def refresh_device_memory_budget(args):
+def gpu_worker_counts(jobs, devices, ceiling):
+    """Count round-robin GPU workers, excluding CPU overflow."""
+    if not devices:
+        return []
+    base, extra = divmod(min(jobs, devices * ceiling), devices)
+    return [base + int(i < extra) for i in range(devices)]
+
+
+def refresh_device_memory_budget(args, workers_per_gpu=None):
     """Snapshot and propagate one fixed launch-time entitlement per worker."""
     plan = getattr(args, "workload_plan", None)
     if (
@@ -797,7 +805,7 @@ def refresh_device_memory_budget(args):
 
     budget_bytes = per_worker_memory_budget_bytes(
         available_bytes,
-        max(int(plan.max_workers_per_gpu), 1),
+        max(int(plan.max_workers_per_gpu if workers_per_gpu is None else workers_per_gpu), 1),
     )
     args.device_memory_budget_bytes = int(budget_bytes)
     args.workload_plan = replace(
@@ -842,7 +850,17 @@ def finalize_pool_plan(args, work_items=None):
     args.cpu_threads_per_worker_was_auto = auto_threads
     args.workload_plan = replace(plan, cpu_threads_per_worker=threads,
                                 cpu_threads_per_worker_was_auto=auto_threads)
-    decision["worker_budget_bytes"] = refresh_device_memory_budget(args)
+    visible = cuda_visible_devices_from_env()
+    devices = plan.gpus if visible is None else min(plan.gpus, len(visible))
+    counts = gpu_worker_counts(plan.num_jobs, devices, plan.max_workers_per_gpu)
+    decision["workers_by_gpu"] = counts
+    decision["worker_budget_bytes"] = refresh_device_memory_budget(args, max(counts, default=0))
+    available = getattr(args, "_device_memory_available_bytes_at_launch", None)
+    args.worker_budgets_by_gpu = [
+        per_worker_memory_budget_bytes(available, count) if available is not None and count else None
+        for count in counts
+    ]
+    decision["worker_budgets_by_gpu"] = args.worker_budgets_by_gpu
     decision["workload"] = plan.workload_name
     decision["probe_reports"] = getattr(args, "resource_probe_reports", [])
     directory = (os.environ.get("MHCFLURRY_SIZING_DIR")
