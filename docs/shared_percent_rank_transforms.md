@@ -1,14 +1,15 @@
 # Percentile calibration for all predictors
 
-Affinity, processing, and presentation share two implementations:
-{class}`~mhcflurry.HistogramPercentRankTransform` preserves the historical
-histogram lookup; {class}`~mhcflurry.CompactPercentRankTransform` uses a
-continuous, compact approximation to the reference distribution.
+Calibration tells you where a peptide’s score falls among scores for a set
+of reference peptides. Each predictor saves that mapping alongside its weights.
+Loading a model uses its saved mapping. Recalibrating it changes the percentile
+ranks while preserving the weights and raw scores.
 
-New predictor calibration defaults to compact, starting with **64 knots** and
-allowing **128 only when background validation justifies it**. Loading an
-existing predictor preserves its saved calibration, including public models.
-Calibration changes neither neural-network weights nor raw prediction scores.
+New calibrations use a continuous curve defined by points called *knots*
+({class}`~mhcflurry.CompactPercentRankTransform`). The predictor starts with
+64 knots and can use 128 if the larger curve fits held-out reference scores
+better. Older models can use a histogram lookup
+({class}`~mhcflurry.HistogramPercentRankTransform`).
 
 ## What a percentile means
 
@@ -28,7 +29,8 @@ lookup retained. Processing and presentation each store one score distribution
 per predictor. A processing percentile is not an affinity percentile, and a
 presentation percentile is not an average of its component percentiles.
 
-## Functional form: what the knots store
+(functional-form-what-the-knots-store)=
+## How to calculate a percentile from the knots
 
 For each distinct background score `v`, the compact fit computes the midrank
 survival probability, assigning half the tied reference mass to either side:
@@ -37,21 +39,27 @@ survival probability, assigning half the tied reference mass to either side:
 S(v) = \frac{\#\{v_j > v\} + \tfrac12\#\{v_j = v\}}{N}.
 ```
 
-Each knot stores a pair `(x_i, y_i)`: the transformed raw score and
-`logit(S(v_i))`. Logarithms are natural logarithms; `logit(p) = log(p / (1-p))`.
-Between adjacent knots the ordinate is **linear**:
+Each knot stores the transformed score `x_i` and the corresponding value
+`y_i = logit(S(v_i))`, where `logit(p) = log(p / (1-p))` uses the natural
+logarithm. For a score between two neighboring knots (including either
+endpoint), interpolate along the line joining them.
 
 ```{math}
-y(x) = y_i + \frac{x-x_i}{x_{i+1}-x_i}(y_{i+1}-y_i),
-\qquad x_i \leq x \leq x_{i+1}.
+y(x) = y_i + \frac{x-x_i}{x_{i+1}-x_i}(y_{i+1}-y_i).
 ```
 
-With `sigmoid(z) = 1 / (1 + exp(-z))`, the two directions are:
+For a processing or presentation score `v`, calculate its percentile using
+`sigmoid(z) = 1 / (1 + exp(-z))`.
 
 ```{math}
-P_{\mathrm{processing/presentation}}(v) = 100\,\operatorname{sigmoid}(y(x(v))),
-\qquad
-P_{\mathrm{affinity}}(v) = 100\,\operatorname{sigmoid}(-y(x(v))).
+P(v) = 100\,\operatorname{sigmoid}(y(x(v))).
+```
+
+For affinity, lower scores mean stronger binding. Reverse the sign inside
+the sigmoid to get the percentile.
+
+```{math}
+P(v) = 100\,\operatorname{sigmoid}(-y(x(v))).
 ```
 
 The implementation evaluates each direction directly; it does not obtain a
@@ -73,9 +81,11 @@ coordinates nearest that endpoint, rather than just the last knot interval.
 Those extrapolated percentiles are model-based estimates: continuity does not
 establish the accuracy of frequencies in a sparsely observed tail.
 
-## Choosing 64 versus 128
+(choosing-64-versus-128)=
+## When does calibration use 128 knots instead of 64?
 
-There are two distinct APIs:
+You can set the number of points on the calibration curve yourself or let
+the predictor choose:
 
 - Low-level `CompactPercentRankTransform(...).fit(scores, num_knots=64)` fits
   the specified budget directly, without automatic selection.

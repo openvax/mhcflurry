@@ -67,8 +67,12 @@ and presentation prediction, so users do not need to fetch the standalone
   without-flanks component, pass its embedded path explicitly or use
   `Class1PresentationPredictor.load().processing_predictor_without_flanks`.
 
-Explicit paths, environment overrides, and `--model-release` retain their
-existing precedence.
+Suppose you set `MHCFLURRY_DEFAULT_CLASS1_PRESENTATION_MODELS_DIR` to your
+own trained model. Then `mhcflurry predict peptides.csv` uses that directory.
+To score the same rows with downloaded 2.3.0 weights, run
+`mhcflurry predict peptides.csv --model-release 2.3.0`. To choose a
+directory for just one run, use `--models /path/to/models`. Choose either
+`--models` or `--model-release` for a single command.
 
 ## Compare new and historical weights
 

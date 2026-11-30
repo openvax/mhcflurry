@@ -32,9 +32,9 @@ Fetch the curated example data:
 mhcflurry downloads fetch data_curated
 ```
 
-The training command accepts a YAML list of architectures. This single,
-four-member architecture is suitable for learning the workflow; it is not a
-replacement for the released ensemble search:
+This example trains four models with the same architecture. The YAML list
+contains one configuration, and `n_models: 4` sets how many models to fit.
+The released ensemble was selected from a larger set of candidates.
 
 ```yaml
 - activation: tanh

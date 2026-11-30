@@ -1,12 +1,16 @@
-# Affinity checkpoint comparison
+(affinity-checkpoint-comparison)=
+# Compare final weights with the weights at lowest validation loss
 
-Pass `--save-all-checkpoints` to `mhcflurry class1-train-pan-allele-models`
-to retain both terminal and minimum-validation-loss weights from each training
-trajectory. `restore_best_weights` still selects the primary prediction state.
-Checkpoint NPZ files are stored under `checkpoints/terminal/` and
-`checkpoints/best/`, with relative paths in the training manifest.
+A checkpoint is a copy of a model’s weights saved during training. The
+final training step and the step with the lowest validation loss can produce
+different weights. To keep both for each affinity model, pass
+`--save-all-checkpoints` to `mhcflurry class1-train-pan-allele-models`.
 
-Materialize an alternative state as a separate predictor:
+The training manifest lists the weight files under `checkpoints/terminal/`
+and `checkpoints/best/`. The `restore_best_weights` setting determines which
+weights the predictor uses by default.
+
+To create a predictor from the lowest-loss checkpoints, run:
 
 ```shell
 mhcflurry train materialize-affinity-checkpoint \
@@ -15,13 +19,13 @@ mhcflurry train materialize-affinity-checkpoint \
     --out-models-dir models.unselected.best
 ```
 
-The command records source hashes and selection provenance and removes stale
-calibration and optimization metadata. A missing requested checkpoint is an
-error. Repeat ensemble selection and calibration before treating the new
-predictor as a replacement for the original; compare both on identical rows.
+The command records which checkpoints it used and their hashes. It drops the
+old calibration and optimization metadata and reports an error if a requested
+checkpoint is missing. Repeat model selection and calibration, then compare
+the two predictors on the same examples.
 
-Training save/load, multiprocessing and continuation preserve checkpoint
-sidecars. Release inference exports omit them and load only the selected primary
-state. Keep the original training directory to revisit checkpoint selection.
-The 2.3.0 affinity weights use terminal checkpoints; retaining best-loss states
-does not imply that they improved the released ensemble.
+Training runs keep both sets of files when you save, resume, or use multiple
+workers. A release download contains only the selected weights. Keep the
+training directory if you want to try a different checkpoint later.
+
+The released 2.3.0 affinity ensemble uses the final checkpoints.

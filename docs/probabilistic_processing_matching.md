@@ -1,14 +1,18 @@
-# Processing negative matching
+(processing-negative-matching)=
+# How MHCflurry chooses negative examples for processing models
 
-The maintained processing-data workflow uses seeded random matching without
-replacement (`sample-length-affinity-random-without-replacement-v2`). A negative
-peptide can be selected only once within a sample, including when the same sequence
-maps to multiple proteins. It may be used in another sample with a different MHC.
+A hit is a peptide observed in a sample. For each hit, MHCflurry selects
+comparison peptides, called negatives. A negative can occur only once
+in that sample, even if its sequence appears in several source proteins.
+It can be used again in a different sample with a different MHC.
 
-## Matching contract
+(matching-contract)=
+## Which negatives can match a hit?
 
-Hits and negatives share a sample and peptide length. The absolute difference in
-predicted log10 affinity must not exceed the configured caliper (at most 0.25).
+A candidate must come from the same sample and have the same peptide length
+as the hit. Their predicted binding affinities must also be close: the
+allowed gap on the log10 scale (the *caliper*) is at most 0.25.
+
 Eligible negatives from the same source protein are preferred. Matching draws
 uniformly from the currently available eligible preferred pool, then from the
 remaining sample/length pool, with a seeded random assignment order.
@@ -19,9 +23,11 @@ it does not sample uniformly from all possible complete matchings. If no complet
 assignment exists, preparation saves the failure and expands the scored pool.
 It never reuses negatives, widens the caliper, or drops hits to finish.
 
-Saved metadata identifies the affinity reference, policy, seed, caliper and ratio.
-Resume validates these inputs and rejects assignments from another policy. See
-{doc}`processing_preparation_acceleration` for artifacts and execution.
+The saved matches record the affinity model, the matching policy
+(`sample-length-affinity-random-without-replacement-v2`), the random seed,
+the caliper, and the number of negatives per hit. Resuming a run checks
+these settings. See {doc}`processing_preparation_acceleration` for the files
+to keep.
 
 ## Interpretation and evaluation
 

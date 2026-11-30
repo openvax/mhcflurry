@@ -1,9 +1,17 @@
-# DLA evidence and canine evaluation
+(dla-evidence-and-canine-evaluation)=
+# Which canine MHC alleles can MHCflurry score?
 
-MHCflurry can execute DLA predictions without having independently validated
-canine performance. `supported_alleles` describes execution support. The
-commands below expose the other evidence separately and leave missing evidence
-unknown. They do not change prediction values or model weights.
+Dog MHC alleles have names such as `DLA-88*01:01`, where DLA stands for
+dog leukocyte antigen. When choosing a model for canine data, check three
+things separately:
+
+- **Model support.** Can the predictor score the allele and peptide length you need?
+- **Training data.** How many rows in the bundled training tables mention that allele?
+- **Independent validation.** Has accuracy been measured on canine samples known to be separate from training?
+
+The command below reports model support and available training counts for
+the weights you specify. For the 2.3.0 weights, the {ref}`October 2026 evaluation <executed-report-october-8-2026>`
+found no samples it could verify as independent.
 
 ## Inspect one model bundle
 
@@ -153,7 +161,8 @@ This implements the reporting and reproducible historical audit requested in
 The mhctools legacy dictionary-key normalization defect is tracked separately
 in [mhctools #544](https://github.com/openvax/mhctools/issues/544).
 
-## Executed report: October 8, 2026
+(executed-report-october-8-2026)=
+## What the October 2026 evaluation found
 
 The inspected local bundle is under model catalogue `2.3.0`. Its `info.txt`
 records September 28, 2026, MHCflurry `2.3.1rc3`, training source

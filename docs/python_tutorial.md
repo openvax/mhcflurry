@@ -110,11 +110,11 @@ True
 When using `predict_sequences`, the flanking sequences for each peptide are
 automatically included in the processing and presentation predictions.
 
-## Lower level interfaces
+(lower-level-interfaces)=
+## Predict binding affinity alone
 
-The {class}`~mhcflurry.Class1PresentationPredictor` delegates to a
-{class}`~mhcflurry.Class1AffinityPredictor` instance for binding affinity predictions.
-If you only need binding affinities, use this instance directly:
+If you already loaded a presentation predictor, you can use its
+`affinity_predictor` to get binding affinities from the same model weights:
 
 ```{doctest}
 >>> affinity_predictor = predictor.affinity_predictor
@@ -129,8 +129,7 @@ True
 
 Alternatively, `Class1AffinityPredictor.load()` selects the active release's
 standalone affinity bundle when installed, falling back to the affinity
-component of its presentation bundle. Accessing `predictor.affinity_predictor`
-as above guarantees that both calls use the same loaded affinity ensemble.
+component of its presentation bundle.
 
 The affinity predictor treats alleles per peptide rather than as an MHC allele
 set:
@@ -140,20 +139,16 @@ set:
 | `predict_to_dataframe(allele="A0201", ...)` | Score every peptide against one allele. |
 | `predict_to_dataframe(alleles=[...], ...)` | Pair each peptide with the allele at the same position. |
 
-The `prediction_low` and `prediction_high` fields give the 5-95 percentile
-predictions across the models in the ensemble. This detailed information is not
-available through the higher-level {class}`~mhcflurry.Class1PresentationPredictor`
-interface.
+The affinity predictor also reports how much the models disagree.
+`prediction_low` and `prediction_high` are the 5th and 95th percentiles
+of the individual models’ affinity predictions for that peptide and allele.
 
-Under the hood, `Class1AffinityPredictor` itself delegates to an ensemble of
-{class}`~mhcflurry.Class1NeuralNetwork` instances, which implement the neural network
-models used for prediction. To fit your own models, start with the
-{doc}`training` guide; {meth}`~mhcflurry.Class1NeuralNetwork.fit` is the
-underlying Python method.
+## Other Python entry points
 
-You can similarly use {class}`~mhcflurry.Class1ProcessingPredictor` directly for
-antigen processing prediction, and there is a low-level
-{class}`~mhcflurry.Class1ProcessingNeuralNetwork` with a {meth}`~mhcflurry.Class1ProcessingNeuralNetwork.fit` method.
+For antigen processing alone, use {class}`~mhcflurry.Class1ProcessingPredictor`.
+For training, start with {doc}`training`. To fit a single network from Python,
+use {meth}`~mhcflurry.Class1NeuralNetwork.fit` for affinity or
+{meth}`~mhcflurry.Class1ProcessingNeuralNetwork.fit` for processing.
 
 When interpreting percentile outputs, lower means stronger and loading a
 model preserves its saved calibration. For custom calibration or standalone

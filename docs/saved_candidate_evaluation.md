@@ -23,13 +23,14 @@ and processing components for the end-to-end comparison. Report the with-flanks
 hybrid separately from an independently trained long-flank diagnostic ensemble.
 No model is published by this evaluation command.
 
-## Comparable cohorts
+(comparable-cohorts)=
+## Score every model on the same examples
 
-All models within a comparison must receive the same retained positive and
-negative rows. Exclude the union of known training overlaps from every model,
-preserve row identifiers, and record revised counts and cohort hashes. A model
-must not choose its own evaluation negatives. Preserve the overlap caveat for
-external predictors whose complete training records are unavailable.
+Start with one set of positive and negative examples. If a row overlaps the
+training data of any model in the comparison, remove it for all models.
+Save the remaining row IDs, counts, and hashes so another run can use the
+same examples. If an external model’s training records are incomplete,
+report which overlaps you could check.
 
 Processing-specific evaluation uses sample/length/affinity-matched risk sets.
 End-to-end presentation uses its separately frozen presentation cohort. Do not
