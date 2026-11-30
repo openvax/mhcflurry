@@ -28,7 +28,7 @@ from .memory_budget import (
     usable_memory_bytes,
 )
 
-RESOURCE_PROBE_ACTIVE = ContextVar("resource_probe_active", default=False)
+RESOURCE_PROBE_ACTIVE = ContextVar("resource_probe_active", default=None)
 
 DEFAULT_PREDICT_BATCH_SIZE = "auto"
 AUTO_BATCH_MAX_ROWS = sys.maxsize
@@ -200,20 +200,35 @@ def _process_peak_rss_bytes():
         return None
 
 
+def _save_allocator_peaks(token, device):
+    """Retain the highest allocator readings across nested calibration resets."""
+    import torch
+    for key, read in (("cuda_peak_allocated_bytes", torch.cuda.max_memory_allocated),
+                      ("cuda_peak_reserved_bytes", torch.cuda.max_memory_reserved)):
+        token[key] = max(token.get(key, 0), int(read(device)))
+
+
+def _reset_calibration_peaks(device):
+    import torch
+    outer = RESOURCE_PROBE_ACTIVE.get()
+    if outer is not None and "cuda_device" in outer:
+        _save_allocator_peaks(outer, device)
+    torch.cuda.reset_peak_memory_stats(device)
+
+
 def end_peak_memory_measurement(token):
     """Finish a measurement begun by :func:`begin_peak_memory_measurement`."""
     result = {"host_peak_rss_bytes": _process_peak_rss_bytes()}
+    if token and "cuda_error" in token:
+        result["cuda_error"] = token["cuda_error"]
     device = token.get("cuda_device") if token else None
     if device is not None:
         try:
             import torch
             torch.cuda.synchronize(device)
-            result.update({
-                "cuda_peak_allocated_bytes": int(
-                    torch.cuda.max_memory_allocated(device)),
-                "cuda_peak_reserved_bytes": int(
-                    torch.cuda.max_memory_reserved(device)),
-            })
+            _save_allocator_peaks(token, device)
+            result.update({key: token[key] for key in
+                           ("cuda_peak_allocated_bytes", "cuda_peak_reserved_bytes")})
             current_reserved = int(torch.cuda.memory_reserved(device))
             current_free, _ = torch.cuda.mem_get_info(device)
             measured_process_bytes = cuda_process_memory_bytes()
@@ -857,7 +872,7 @@ def calibrate_prediction_batch_size(
         try:
             allocated_before = int(torch.cuda.memory_allocated(device))
             reserved_before = int(torch.cuda.memory_reserved(device))
-            torch.cuda.reset_peak_memory_stats(device)
+            _reset_calibration_peaks(device)
         except Exception as exc:
             measurement_error = exc
 

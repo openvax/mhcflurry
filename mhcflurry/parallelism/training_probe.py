@@ -40,7 +40,7 @@ def measure_training_item(work_function, arguments):
         peak = resident
         monitor = Thread(target=sample_driver, daemon=True)
         monitor.start()
-    bounded = pytorch_sizing.RESOURCE_PROBE_ACTIVE.set(True)
+    bounded = pytorch_sizing.RESOURCE_PROBE_ACTIVE.set(memory)
     try:
         predictor = work_function(**item)
         report = pytorch_sizing.end_peak_memory_measurement(memory)

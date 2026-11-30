@@ -62,10 +62,12 @@ def test_pool_caps_known_work_before_spawn_and_records_final_decision(tmp_path, 
     assert report["worker_budget_bytes"] == launch["device_memory_budget_bytes"]
 
 
-@pytest.mark.parametrize("full_phase,samples,expected", [
-    (True, 3, "measured"), (False, 3, "unknown"), (True, 0, "unknown"),
+@pytest.mark.parametrize("full_phase,samples,extra,expected", [
+    (True, 3, {}, "measured"), (False, 3, {}, "unknown"), (True, 0, {}, "unknown"),
+    (True, 1, {"cuda_error": "failed to collect counters"}, "unknown"),
+    (True, 1, {"cuda_peak_reserved_bytes": None}, "unknown"),
 ])
-def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase, samples, expected):
+def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase, samples, extra, expected):
     from mhcflurry.parallelism import planning, torch_compile
 
     args = Namespace(num_jobs="auto", max_workers_per_gpu="auto", backend="gpu", gpus=1,
@@ -78,7 +80,9 @@ def test_probe_evidence_reaches_pool_decision(tmp_path, monkeypatch, full_phase,
 
     class ProbePool:
         def apply(self, func, args):
-            return dict(full_phase=full_phase, driver_samples=samples, driver_peak_bytes=5 * GIB)
+            return dict(full_phase=full_phase, driver_samples=samples, driver_peak_bytes=5 * GIB,
+                        cuda_peak_allocated_bytes=GIB, cuda_peak_reserved_bytes=2 * GIB,
+                        cuda_process_peak_estimate_bytes=3 * GIB) | extra
 
         def close(self):
             pass

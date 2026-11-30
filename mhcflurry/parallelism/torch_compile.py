@@ -381,7 +381,11 @@ def run_single_worker_resource_probe(
             report["work_item"] = item.get("work_item_name", "training")
             report["hyperparameters"] = item.get("hyperparameters", {})
             measured = bool(report.get("full_phase") and report.get("driver_samples")
-                            and report.get("driver_peak_bytes"))
+                            and report.get("driver_peak_bytes")
+                            and "cuda_error" not in report
+                            and report.get("cuda_peak_allocated_bytes")
+                            and report.get("cuda_peak_reserved_bytes")
+                            and report.get("cuda_process_peak_estimate_bytes"))
             peak = max(report.get("driver_peak_bytes", 0),
                        report.get("cuda_process_peak_estimate_bytes") or 0)
             envelopes.append(PhaseResourceEnvelope(
