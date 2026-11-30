@@ -260,6 +260,7 @@ def run(argv=sys.argv[1:]):
 
     worker_pool = worker_pool_with_gpu_assignments_from_args(
         args,
+        num_work_items=len(alleles),
         workload_name=WORKLOAD_AFFINITY_SELECTION,
         workload_hints={
             "data_bytes": sum(

@@ -163,7 +163,9 @@ def run(argv=sys.argv[1:]):
     serial_run = not args.cluster_parallelism and args.num_jobs == 0
     worker_pool = None
     start = time.time()
-    if serial_run:
+    if not work_items:
+        results = ()
+    elif serial_run:
         # Serial run
         print("Running in serial.")
         results = (model_select(**item) for item in work_items)
@@ -179,6 +181,7 @@ def run(argv=sys.argv[1:]):
     else:
         worker_pool = worker_pool_with_gpu_assignments_from_args(
             args,
+            num_work_items=len(work_items),
             worker_context_module=__name__,
             worker_context_data=WORKER_CONTEXT,
         )

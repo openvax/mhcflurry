@@ -246,7 +246,9 @@ def run(argv=sys.argv[1:]):
     worker_pool = None
     start = time.time()
     print(f"TIMING_MARKER selection_start {start:.3f}")
-    if serial_run:
+    if not work_items:
+        results = ()
+    elif serial_run:
         # Serial run
         print("Running in serial.")
         results = (model_select(**item) for item in work_items)
@@ -262,6 +264,7 @@ def run(argv=sys.argv[1:]):
     else:
         worker_pool = worker_pool_with_gpu_assignments_from_args(
             args,
+            num_work_items=len(work_items),
             worker_context_module=__name__,
             worker_context_data=WORKER_CONTEXT,
         )
