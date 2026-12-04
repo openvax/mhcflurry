@@ -22,6 +22,7 @@ import argparse
 import pickle
 import subprocess
 import shutil
+import uuid
 from shlex import quote
 
 from .cli_args import add_cluster_parallelism_args  # noqa: F401
@@ -31,6 +32,41 @@ from .parallelism import (
 )
 from .class1_affinity_predictor import Class1AffinityPredictor
 from .common import install_sigusr1_stack_trace_handler
+
+
+def _allocate_cluster_work_dir(results_workdir):
+    """
+    Atomically allocate a unique per-submission cluster work directory.
+
+    The directory name keeps the submission time as a sortable prefix and
+    adds a random suffix, so simultaneous submissions that share a results
+    root (including submissions started within the same wall-clock second)
+    cannot collide. Creation uses ``os.mkdir``, which fails if the name is
+    already taken, and retries with a fresh suffix on collision.
+
+    Parameters
+    ----------
+    results_workdir : str
+        Shared results root under which the submission directory is
+        created. It is created, including any missing parent directories,
+        if it does not exist yet.
+
+    Returns
+    -------
+    str
+        Absolute path of the newly created submission directory.
+    """
+    results_root = os.path.abspath(results_workdir)
+    os.makedirs(results_root, exist_ok=True)
+    timestamp = int(time.time())
+    while True:
+        work_dir = os.path.join(
+            results_root, "%d-%s" % (timestamp, uuid.uuid4().hex))
+        try:
+            os.mkdir(work_dir)
+        except FileExistsError:
+            continue
+        return work_dir
 
 
 def cluster_results_from_args(
@@ -157,13 +193,7 @@ def cluster_results(
         'constant_data': constant_data,
         'function': work_function,
     }
-    if not os.path.exists(results_workdir):
-        os.mkdir(results_workdir)
-
-    work_dir = os.path.join(
-        os.path.abspath(results_workdir),
-        str(int(time.time())))
-    os.mkdir(work_dir)
+    work_dir = _allocate_cluster_work_dir(results_workdir)
 
     constant_payload_path = os.path.join(
         work_dir,
