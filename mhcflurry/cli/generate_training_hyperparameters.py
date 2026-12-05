@@ -26,8 +26,10 @@ LSUV_TARGET_CHOICES = ("post_activation", "pre_activation")
 AFFINITY_INIT_CHOICES = (
     "glorot_uniform",
     "glorot_normal",
+    "glorot_normal_pytorch",
     "he_uniform",
     "he_normal",
+    "he_normal_pytorch",
     "orthogonal",
 )
 PROCESSING_INIT_CHOICES = ("glorot_uniform", "kaiming_uniform_fan_in")
