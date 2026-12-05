@@ -304,32 +304,6 @@ def test_fit_end_to_end_pool_epochs_one_draws_from_global_rng(monkeypatch):
     )
 
 
-def test_fit_ignores_random_negative_seed_when_pool_epochs_is_one():
-    """When ``random_negative_pool_epochs=1`` the default-path pool must
-    stay on numpy's global RNG stream regardless of any
-    ``random_negative_seed`` the training driver passes through.
-    Otherwise the pool primitive would silently make default-path
-    training deterministic-per-work-item, which is a prediction-affecting
-    change not a speed optimization.
-    """
-    # Simulate what fit() does internally at pool_epochs=1. The
-    # ``fit()`` bypass is the single line ``pool_seed = seed if
-    # pool_epochs > 1 else None`` — we pin the bypass math here
-    # directly so any regression to unconditional seeding fails the
-    # test instead of silently leaking into training.
-    pool_epochs = 1
-    random_negative_seed = 12345  # training driver derived
-    bypass_seed = random_negative_seed if pool_epochs > 1 else None
-    assert bypass_seed is None, (
-        "fit() should ignore random_negative_seed when pool_epochs=1; "
-        "otherwise the default path silently becomes deterministic"
-    )
-    # And the seeded path only activates when pool_epochs > 1.
-    pool_epochs = 100
-    bypass_seed = random_negative_seed if pool_epochs > 1 else None
-    assert bypass_seed == random_negative_seed
-
-
 # --- Device-resident RN encoder ---------------------------------------
 
 
