@@ -13,11 +13,11 @@
 """
 PyTorch custom layers for mhcflurry.
 """
-import math
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from .initializers import glorot_uniform_
 
 
 def get_activation(name):
@@ -149,12 +149,14 @@ class LocallyConnected1D(nn.Module):
         # Match Keras LocallyConnected1D GlorotUniform. Keras computes fan-in
         # and fan-out on its (output_length, flattened_input, filters) kernel;
         # applying torch's generic 3D fan calculation to our transposed storage
-        # would use different fan values.
+        # would use different fan values. The fan values are exposed so
+        # model-level initialization can apply other initializers (for
+        # example the Keras truncated-normal helpers) with the same fans.
         flattened_input = in_channels * kernel_size
-        fan_in = self.output_length * flattened_input
-        fan_out = self.output_length * out_channels
-        bound = math.sqrt(6.0 / (fan_in + fan_out))
-        nn.init.uniform_(self.weight, -bound, bound)
+        self.fan_in = self.output_length * flattened_input
+        self.fan_out = self.output_length * out_channels
+        glorot_uniform_(
+            self.weight, fan_in=self.fan_in, fan_out=self.fan_out)
 
     def forward(self, x):
         """
