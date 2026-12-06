@@ -55,7 +55,7 @@ from ..cluster_parallelism import cluster_results_from_args
 from ..regression_target import from_ic50, to_ic50
 from .parsers import make_select_pan_allele_models_parser
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 
 # To avoid pickling large matrices to send to child processes when running in
@@ -158,12 +158,12 @@ def run(argv=sys.argv[1:]):
     # ``int(col.split("_")[-1])``. The merge that produced the suffix
     # collision is fixed upstream in train_pan_allele_models_command;
     # this is the defense-in-depth so the parser never lies.
-    fold_cols = [c for c in df if re.match(r"^fold_\d+$", c)]
+    fold_cols = [str(c) for c in df.columns if re.match(r"^fold_\d+$", str(c))]
     num_folds = len(fold_cols)
     if num_folds <= 1:
         raise ValueError(
             "Too few clean ``fold_<int>`` columns: %d (saw: %s)" % (
-                num_folds, [c for c in df if c.startswith("fold_")]))
+                num_folds, [c for c in df.columns if str(c).startswith("fold_")]))
 
     def make_train_peptide_hash(sub_df):
         train_peptide_hash = hashlib.sha1()

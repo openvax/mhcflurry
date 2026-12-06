@@ -66,35 +66,41 @@ class KerasBatchNorm1d(nn.BatchNorm1d):
     ``BatchNormalization(axis=-1)`` on the equivalent channels-last tensor.
     """
 
-    def forward(self, inputs):
-        self._check_input_dim(inputs)
-        if inputs.dim() == 2:
+    def forward(self, input):
+        self._check_input_dim(input)
+        if input.dim() == 2:
             reduction_dims = (0,)
             broadcast_shape = (1, -1)
-        elif inputs.dim() == 3:
+        elif input.dim() == 3:
             reduction_dims = (0, 2)
             broadcast_shape = (1, -1, 1)
         else:
             raise ValueError(
                 "KerasBatchNorm1d supports 2D dense or 3D sequence outputs; "
-                "got shape %s" % (tuple(inputs.shape),)
+                "got shape %s" % (tuple(input.shape),)
             )
 
         if self.training or not self.track_running_stats:
-            mean = inputs.mean(dim=reduction_dims)
-            variance = inputs.var(dim=reduction_dims, unbiased=False)
+            mean = input.mean(dim=reduction_dims)
+            variance = input.var(dim=reduction_dims, unbiased=False)
             if self.training and self.track_running_stats:
+                assert self.num_batches_tracked is not None
+                assert self.running_mean is not None
+                assert self.running_var is not None
+                assert self.momentum is not None
                 with torch.no_grad():
                     self.num_batches_tracked.add_(1)
                     self.running_mean.lerp_(mean.detach(), self.momentum)
                     self.running_var.lerp_(variance.detach(), self.momentum)
         else:
+            assert self.running_mean is not None
+            assert self.running_var is not None
             mean = self.running_mean
             variance = self.running_var
 
         mean = mean.view(broadcast_shape)
         variance = variance.view(broadcast_shape)
-        result = (inputs - mean) * torch.rsqrt(variance + self.eps)
+        result = (input - mean) * torch.rsqrt(variance + self.eps)
         if self.affine:
             result = (
                 result * self.weight.view(broadcast_shape) +

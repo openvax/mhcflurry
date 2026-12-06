@@ -161,6 +161,7 @@ class Class1PresentationPredictor(object):
         """
         List of alleles supported by the underlying Class1AffinityPredictor
         """
+        assert self.affinity_predictor is not None
         return self.affinity_predictor.supported_alleles
 
     @property
@@ -168,6 +169,7 @@ class Class1PresentationPredictor(object):
         """
         (min, max) of supported peptide lengths, inclusive.
         """
+        assert self.affinity_predictor is not None
         return self.affinity_predictor.supported_peptide_lengths
 
     @property
@@ -466,6 +468,7 @@ class Class1PresentationPredictor(object):
                         else None
                     )
                     if chunk_matrix is None:
+                        assert self.affinity_predictor is not None
                         peptides_repeated = EncodableSequences.create(
                             numpy.tile(peptides.sequences, chunk_n)
                         )
@@ -590,6 +593,7 @@ class Class1PresentationPredictor(object):
                         else None
                     )
                     if chunk_matrix is None:
+                        assert self.affinity_predictor is not None
                         peptides_repeated = EncodableSequences.create(
                             numpy.tile(sample_peptides.sequences, chunk_n)
                         )
@@ -619,9 +623,11 @@ class Class1PresentationPredictor(object):
                             if better.any():
                                 best_value[better] = col[better]
                         else:  # "mean"
+                            assert counts is not None
                             best_value[valid] += col[valid]
                             counts[valid] += 1
                 if affinity_pooling == "mean":
+                    assert counts is not None
                     affinity_out = numpy.where(
                         counts > 0,
                         best_value / numpy.where(counts > 0, counts, 1),
@@ -638,6 +644,7 @@ class Class1PresentationPredictor(object):
 
         if include_affinity_percentile:
             if affinity_pooling == "min":
+                assert self.affinity_predictor is not None
                 result_df["affinity_percentile"] = (
                     self.affinity_predictor.percentile_ranks(
                         result_df.affinity.values,
@@ -874,6 +881,7 @@ class Class1PresentationPredictor(object):
             model = sklearn.linear_model.LogisticRegression(
                 **_PRESENTATION_LOGISTIC_REGRESSION_KWARGS)
             if name is not None:
+                assert self.weights_dataframe is not None
                 row = self.weights_dataframe.loc[name]
                 model.intercept_ = row.intercept
                 model.coef_ = numpy.expand_dims(
@@ -1370,10 +1378,10 @@ class Class1PresentationPredictor(object):
                         peptide_start + peptide_length + c_flank_length)
                     sequence_names.append(name)
                     position_in_sequence.append(peptide_start)
-                    if not cross_product:
+                    if sample_names is not None:
                         sample_names.append(genotype_name)
                     peptides.append(peptide)
-                    if use_flanks:
+                    if n_flanks is not None and c_flanks is not None:
                         n_flanks.append(
                             sequence[n_flank_start : peptide_start])
                         c_flanks.append(
@@ -1476,6 +1484,7 @@ class Class1PresentationPredictor(object):
 
         # Save underlying predictors
         if write_affinity_predictor:
+            assert self.affinity_predictor is not None
             self.affinity_predictor.save(join(models_dir, "affinity_predictor"))
         if write_processing_predictor:
             if self.processing_predictor_with_flanks is not None:
@@ -1487,6 +1496,7 @@ class Class1PresentationPredictor(object):
 
         if write_weights:
             # Save model coefficients.
+            assert self.weights_dataframe is not None
             self.weights_dataframe.to_csv(join(models_dir, "weights.csv"))
 
         if write_percent_ranks:

@@ -57,10 +57,11 @@ FALLBACK_PALETTE = (
 
 def apply_paper_style():
     """Apply the shared publication-style matplotlib defaults."""
+    import importlib
     import matplotlib.pyplot as plt
 
     try:
-        import seaborn
+        seaborn = importlib.import_module("seaborn")
         seaborn.set_context("paper")
         seaborn.set_style("white")
     except ImportError:

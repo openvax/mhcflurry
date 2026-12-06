@@ -63,7 +63,7 @@ from .parsers import (
     make_calibrate_percentile_ranks_parser,
 )
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 
 # To avoid pickling large matrices to send to child processes when running in
@@ -308,10 +308,14 @@ def run_class1_processing_predictor(args):
         scores, method=args.percentile_method, max_knots=args.max_percentile_knots,
         groups=frame.peptide.values)
     predictor.save(args.models_dir, model_names_to_write=[], write_metadata=False)
+    reference_arrays = {"scores": scores}
+    for column in ("peptide", "n_flank", "c_flank"):
+        if column in frame:
+            reference_arrays[column] = frame[column].to_numpy(dtype=str)
     numpy.savez_compressed(
-        os.path.join(args.models_dir, "percent_rank_reference.npz"), scores=scores,
-        **{column: frame[column].to_numpy(dtype=str)
-           for column in ("peptide", "n_flank", "c_flank") if column in frame})
+        os.path.join(args.models_dir, "percent_rank_reference.npz"),
+        allow_pickle=True,
+        **reference_arrays)
     write_generate_sh(
         args.models_dir,
         filename="GENERATE_CALIBRATE.sh",

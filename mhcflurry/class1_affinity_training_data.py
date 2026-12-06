@@ -69,6 +69,7 @@ class AffinityDeviceTrainingData:
     @property
     def row_count(self):
         """Total rows in the logical ``[random negatives | real]`` space."""
+        assert self.y_encoded is not None
         return int(self.y_encoded.shape[0])
 
     @property
@@ -302,6 +303,7 @@ class AffinityDeviceTrainingData:
             inputs["allele"] = self.combined_allele.index_select(0, batch_indices)
         elif self.x_allele is not None:
             inputs["allele"] = self.x_allele.index_select(0, batch_indices)
+        assert self.y_encoded is not None
         y_batch = self.y_encoded.index_select(0, batch_indices)
         weights_batch = None
         if self.sample_weights is not None:

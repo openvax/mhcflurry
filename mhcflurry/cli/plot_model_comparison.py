@@ -1049,7 +1049,7 @@ def _save_per_length_grid(
                 ax.set_ylabel("Macro mean")
             if row_idx == 0 and col_idx == n_cols - 1:
                 legend_handles, legend_labels = ax.get_legend_handles_labels()
-    if legend_handles:
+    if legend_handles and legend_labels:
         fig.legend(
             legend_handles,
             legend_labels,
@@ -1241,13 +1241,15 @@ def _include_pdf_in_summary(
 
 
 def _pdf_reader_writer():
+    import importlib
+
     try:
-        from pypdf import PdfReader, PdfWriter
-        return PdfReader, PdfWriter
+        mod = importlib.import_module("pypdf")
+        return mod.PdfReader, mod.PdfWriter
     except ImportError:
         try:
-            from PyPDF2 import PdfReader, PdfWriter
-            return PdfReader, PdfWriter
+            mod = importlib.import_module("PyPDF2")
+            return mod.PdfReader, mod.PdfWriter
         except ImportError as e:
             raise ImportError("pypdf or PyPDF2 is required") from e
 
@@ -1302,7 +1304,7 @@ def _write_summary_pdf_from_pngs(
         for path in ordered:
             image = plt.imread(path)
             fig = plt.figure(figsize=(11.0, 8.5))
-            ax = fig.add_axes([0.04, 0.06, 0.92, 0.84])
+            ax = fig.add_axes((0.04, 0.06, 0.92, 0.84))
             ax.imshow(image)
             ax.axis("off")
             try:

@@ -715,37 +715,47 @@ def info_subcommand(args):
         presentation=get_default_class1_presentation_models_dir(test_exists=False),
         affinity=get_default_class1_models_dir(test_exists=False),
         processing=get_default_class1_processing_models_dir(test_exists=False))
+    default_release = get_downloads_metadata()['current-release']
+    downloads_dir = os.path.abspath(get_downloads_dir(release))
+    default_model_paths = {
+        key: dict(path=os.path.abspath(value), exists=os.path.exists(value))
+        for key, value in defaults.items()
+    }
+    default_presentation_components = _presentation_components(defaults['presentation'])
+    environment_overrides = {
+        key: os.environ.get(key) or None for key in ENVIRONMENT_VARIABLES
+    }
+    download_records = _download_records(release, verify_files=verify_files)
     config = dict(
         code_version=__version__,
-        default_release=get_downloads_metadata()['current-release'],
+        default_release=default_release,
         configured_release=get_current_release(),
         catalogue_release=release,
-        downloads_dir=os.path.abspath(get_downloads_dir(release)),
-        default_model_paths={key: dict(path=os.path.abspath(value), exists=os.path.exists(value))
-                             for key, value in defaults.items()},
-        default_presentation_components=_presentation_components(defaults['presentation']),
-        environment_overrides={key: os.environ.get(key) or None for key in ENVIRONMENT_VARIABLES},
-        downloads=_download_records(release, verify_files=verify_files))
+        downloads_dir=downloads_dir,
+        default_model_paths=default_model_paths,
+        default_presentation_components=default_presentation_components,
+        environment_overrides=environment_overrides,
+        downloads=download_records)
     if args.json:
         print(json.dumps(config, indent=2))
         return
     print("Download catalogue %s (code %s)" % (release, __version__))
-    _print_downloads(config['downloads'], verify_files=verify_files)
+    _print_downloads(download_records, verify_files=verify_files)
     _heading("Resolved configuration")
     print("  Code version:       " + __version__)
-    print("  Default weights:    " + config['default_release'])
+    print("  Default weights:    " + default_release)
     print("  Active catalogue:   " + (get_current_release() or 'custom unversioned directory'))
     print("  Browsing catalogue: " + release)
-    print("  Downloads directory: " + config['downloads_dir'])
+    print("  Downloads directory: " + downloads_dir)
     if args.verbose:
         _heading("Default prediction paths (before --models / --model-release)")
-        for kind, item in config['default_model_paths'].items():
+        for kind, item in default_model_paths.items():
             print("  %s: %s [%s]" % (kind, item['path'], 'exists' if item['exists'] else 'not installed'))
         print('  Affinity and processing can fall back to the default presentation bundle when')
         print('  their default standalone paths are absent and no path override is set.')
         _heading('Components inside default presentation predictor')
-        _print_presentation_components(config['default_presentation_components'])
-    overrides = {key: value for key, value in config['environment_overrides'].items()
+        _print_presentation_components(default_presentation_components)
+    overrides = {key: value for key, value in environment_overrides.items()
                  if value or args.verbose}
     if overrides:
         _heading("Environment variables (optional overrides)")
@@ -816,6 +826,7 @@ def dirs_subcommand(args):
     active_exists = os.path.exists(active_dir)
     active_bytes = _dir_size_bytes(active_dir)
 
+    data_root_path = os.path.abspath(loc.path)
     payload = dict(
         package="mhcflurry",
         version=__version__,
@@ -824,7 +835,7 @@ def dirs_subcommand(args):
         configured_release=current_release,
         custom_downloads_dir=custom_dir,
         data_root=dict(
-            path=os.path.abspath(loc.path),
+            path=data_root_path,
             origin=loc.origin,
             detail=loc.detail,
             exists=data_root_exists,
@@ -846,7 +857,7 @@ def dirs_subcommand(args):
     )
     print("mhcflurry data locations (code %s)" % __version__)
     print("  data_root        : %s [%s; %s]" % (
-        payload["data_root"]["path"],
+        data_root_path,
         origin_text,
         datacache.format_bytes(data_root_bytes),
     ))

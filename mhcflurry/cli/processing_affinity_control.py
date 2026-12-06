@@ -120,7 +120,7 @@ def _load_scores(specs):
         usecols = list(IDENTITY_COLUMNS) + score_columns
         frame = pandas.read_csv(path, usecols=usecols)
         current_hash = _cohort_hash(frame)
-        if cohort is None:
+        if cohort is None or cohort_hash is None:
             cohort = frame.loc[:, IDENTITY_COLUMNS].copy()
             cohort_hash = current_hash
         elif (

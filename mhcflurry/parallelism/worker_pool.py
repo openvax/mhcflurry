@@ -21,6 +21,7 @@ import sys
 import types
 from multiprocessing import cpu_count
 from pprint import pprint
+from typing import TYPE_CHECKING
 
 import numpy
 
@@ -78,7 +79,13 @@ class NonDaemonProcess(_NonDaemonProcessMixin, multiprocessing.Process):
     """
 
 
-class NonDaemonContext(type(multiprocessing.get_context())):
+if TYPE_CHECKING:
+    _DefaultContextBase = multiprocessing.context.DefaultContext
+else:
+    _DefaultContextBase = type(multiprocessing.get_context())
+
+
+class NonDaemonContext(_DefaultContextBase):
     """A multiprocessing context that hands out ``NonDaemonProcess`` workers.
 
     Subclasses the current default multiprocessing context so its start

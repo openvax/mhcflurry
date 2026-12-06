@@ -21,6 +21,7 @@ import weakref
 import itertools
 import os
 import logging
+from typing import Any
 
 import numpy
 import torch
@@ -90,6 +91,8 @@ class Class1NeuralNetworkModel(nn.Module):
     """
     PyTorch module for Class1 neural network.
     """
+
+    peptide_embedding_table: torch.Tensor
 
     def __init__(
             self,
@@ -212,6 +215,7 @@ class Class1NeuralNetworkModel(nn.Module):
         allele_output_size = 0
 
         if self.has_allele:
+            assert allele_representations is not None
             num_alleles = allele_representations.shape[0]
             embedding_dim = numpy.prod(allele_representations.shape[1:])
 
@@ -281,11 +285,11 @@ class Class1NeuralNetworkModel(nn.Module):
                     momentum=KERAS_BATCH_NORM_MOMENTUM,
                 ))
             else:
-                self.batch_norms.append(None)
+                self.batch_norms.add_module(str(len(self.batch_norms)), None)
             if normalization == "layer":
                 self.layer_norms.append(nn.LayerNorm(size))
             else:
-                self.layer_norms.append(None)
+                self.layer_norms.add_module(str(len(self.layer_norms)), None)
 
             if dropout_probability > 0:
                 # Dropout probability in MHCflurry hyperparameters is keep-probability.
@@ -293,9 +297,9 @@ class Class1NeuralNetworkModel(nn.Module):
                 if drop_prob > 0:
                     self.dropouts.append(nn.Dropout(p=drop_prob))
                 else:
-                    self.dropouts.append(None)
+                    self.dropouts.add_module(str(len(self.dropouts)), None)
             else:
-                self.dropouts.append(None)
+                self.dropouts.add_module(str(len(self.dropouts)), None)
 
             prev_sizes.append(size)
             current_size = size
@@ -400,6 +404,7 @@ class Class1NeuralNetworkModel(nn.Module):
         return x
 
     def _forward_allele_stage(self, allele_idx):
+        assert self.allele_embedding is not None
         allele_idx = allele_idx.long()
         if allele_idx.dim() > 1:
             allele_idx = allele_idx.squeeze(-1)
@@ -668,6 +673,7 @@ class Class1NeuralNetworkModel(nn.Module):
                 allele_width = allele_stage.shape[-1]
                 prev_outputs = [x]
                 for offset, layer in enumerate(self.dense_layers[1:]):
+                    assert isinstance(layer, nn.Linear)
                     i = offset + 1
                     if i == 1:
                         W = layer.weight
@@ -721,6 +727,7 @@ class Class1NeuralNetworkModel(nn.Module):
                 # instead so the loop body stays inside the compiled
                 # graph.
                 for offset, layer in enumerate(self.dense_layers[1:]):
+                    assert isinstance(layer, nn.Linear)
                     i = offset + 1
                     x = layer(x)
                     if self.activation is not None:
@@ -798,6 +805,7 @@ class Class1NeuralNetworkModel(nn.Module):
 
         # Allele processing and merge
         if self.has_allele:
+            assert self.allele_embedding is not None
             allele_idx = inputs['allele'].long()
             # Handle case where input might be (batch,) or (batch, 1)
             if allele_idx.dim() > 1:
@@ -1208,6 +1216,7 @@ class Class1NeuralNetwork(object):
         )
 
         self._network = None
+        self._keras_metadata = None
         self.network_json = None
         self.network_weights = None
         self.network_weights_loader = None
@@ -2781,6 +2790,9 @@ class MergedClass1NeuralNetwork(nn.Module):
             offset += d
         return chunks
 
+    def _subnetworks(self) -> list[Any]:
+        return list(self.networks)
+
     def forward(self, inputs):
         outputs = [network(inputs) for network in self.networks]
         return self._combine_subnet_outputs(outputs)
@@ -2793,7 +2805,9 @@ class MergedClass1NeuralNetwork(nn.Module):
         split it back along the feature axis using the recorded per-subnet
         dims and merge the per-subnet outputs via ``self.merge_method``.
         """
-        stages = [net.forward_peptide_stage(peptide) for net in self.networks]
+        stages = [
+            net.forward_peptide_stage(peptide) for net in self._subnetworks()
+        ]
         if self._sub_stage_dims is None:
             self._sub_stage_dims = tuple(int(s.shape[-1]) for s in stages)
         return torch.cat(stages, dim=-1)
@@ -2802,7 +2816,7 @@ class MergedClass1NeuralNetwork(nn.Module):
         chunks = self._split_peptide_stage(peptide_stage)
         outputs = [
             net.forward_from_peptide_stage(chunk, allele_idx)
-            for net, chunk in zip(self.networks, chunks)
+            for net, chunk in zip(self._subnetworks(), chunks)
         ]
         return self._combine_subnet_outputs(outputs)
 
@@ -2810,21 +2824,21 @@ class MergedClass1NeuralNetwork(nn.Module):
         chunks = self._split_peptide_stage(peptide_stage)
         outputs = [
             net.forward_cartesian_from_peptide_stage(chunk, allele_idx)
-            for net, chunk in zip(self.networks, chunks)
+            for net, chunk in zip(self._subnetworks(), chunks)
         ]
         return self._combine_subnet_outputs(outputs)
 
     def get_weights_list(self):
         """Get all weights as a flat list."""
         weights = []
-        for network in self.networks:
+        for network in self._subnetworks():
             weights.extend(network.get_weights_list())
         return weights
 
     def set_weights_list(self, weights, auto_convert_keras=False):
         """Set weights from a flat list."""
         idx = 0
-        for network in self.networks:
+        for network in self._subnetworks():
             n_weights = (
                 len(list(network.parameters()))
                 + len(list(network._named_persistent_buffers()))

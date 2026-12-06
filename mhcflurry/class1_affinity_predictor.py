@@ -1405,7 +1405,8 @@ class Class1AffinityPredictor(object):
         kwargs = model_kwargs or {}
         predictions = []
         if self.class1_pan_allele_models:
-            if canonical not in self.allele_to_sequence:
+            allele_to_sequence = self.allele_to_sequence or {}
+            if canonical not in allele_to_sequence:
                 raise ValueError("No sequences for allele: " + str(canonical))
             encoding = AlleleEncoding([canonical] * len(peptides), borrow_from=self.master_allele_encoding).compact()
             for model in self.class1_pan_allele_models:
@@ -1503,13 +1504,14 @@ class Class1AffinityPredictor(object):
                 raise ValueError(msg)
             logging.warning(msg)
 
+        allele_to_sequence = self.allele_to_sequence or {}
         normalized_alleles = self._canonicalize_prediction_alleles(
             alleles, throw=throw)
         unsupported_alleles = sorted({
             allele for allele in normalized_alleles
             if (
                 allele is not None
-                and allele not in self.allele_to_sequence
+                and allele not in allele_to_sequence
             )
         })
         if unsupported_alleles:
@@ -1522,7 +1524,7 @@ class Class1AffinityPredictor(object):
             i for (i, allele) in enumerate(normalized_alleles)
             if (
                 allele is not None
-                and allele in self.allele_to_sequence
+                and allele in allele_to_sequence
             )
         ], dtype="int64")
         n_peptides = len(peptides)
@@ -1749,6 +1751,7 @@ class Class1AffinityPredictor(object):
             )
             df["normalized_allele"] = normalized_allele
         else:
+            assert alleles is not None
             normalized_alleles = self._canonicalize_prediction_alleles(
                 alleles, throw=throw)
             df["allele"] = [
@@ -1838,18 +1841,19 @@ class Class1AffinityPredictor(object):
         predictions_array[:] = numpy.nan
 
         if self.class1_pan_allele_models:
+            allele_to_sequence = self.allele_to_sequence or {}
             master_allele_encoding = self.master_allele_encoding
             unsupported_alleles = [
                 allele for allele in unique_alleles
-                if allele not in self.allele_to_sequence
+                if allele not in allele_to_sequence
             ]
             if unsupported_alleles:
                 truncate_at = 100
                 allele_string = " ".join(
-                    sorted(self.allele_to_sequence)[:truncate_at])
-                if len(self.allele_to_sequence) > truncate_at:
+                    sorted(allele_to_sequence)[:truncate_at])
+                if len(allele_to_sequence) > truncate_at:
                     allele_string += " + %d more alleles" % (
-                        len(self.allele_to_sequence) - truncate_at)
+                        len(allele_to_sequence) - truncate_at)
                 msg = (
                     "No sequences for allele(s): %s.\n"
                     "Supported alleles: %s" % (
@@ -1926,7 +1930,7 @@ class Class1AffinityPredictor(object):
                 else:
                     mask = (
                         (df.normalized_allele == allele) &
-                        df.supported_peptide).values
+                        df.supported_peptide).to_numpy(dtype=bool)
 
                 row_slice = None
                 if mask is None or mask.all():
@@ -2129,6 +2133,7 @@ class Class1AffinityPredictor(object):
                         frequency_matrices.append(matrix)
 
                 # Length distribution
+                assert length_distributions is not None
                 for cutoff_fraction in summary_top_peptide_fractions:
                     cutoff_count = max(
                         int(len(predictions_df) * cutoff_fraction), 1)
@@ -2652,6 +2657,8 @@ class Class1AffinityPredictor(object):
                     summary_top_peptide_fractions,
                     batch_alleles,
                 )
+                assert frequency_matrices is not None
+                assert length_distributions is not None
                 frequency_matrices.extend(chunk_freq)
                 length_distributions.extend(chunk_ld)
             if verbose:
@@ -2661,6 +2668,8 @@ class Class1AffinityPredictor(object):
                 )
 
         if motif_summary:
+            assert frequency_matrices is not None
+            assert length_distributions is not None
             return {
                 "frequency_matrices": pandas.concat(
                     frequency_matrices, ignore_index=True,

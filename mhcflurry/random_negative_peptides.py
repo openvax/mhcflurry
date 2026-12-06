@@ -260,6 +260,7 @@ class RandomNegativePeptides(object):
 
         self.plan_by_allele(df_all, df_binders, df_nonbinders)
         first_pass_plan = self.plan_df
+        assert first_pass_plan is not None
         self.plan_df = None
 
         # Use floating point while populating so NaN assignment remains valid
@@ -267,7 +268,8 @@ class RandomNegativePeptides(object):
         new_plan = first_pass_plan.astype(float).copy()
         new_plan[:] = numpy.nan
 
-        for (allele, first_pass_per_length) in first_pass_plan.iterrows():
+        for allele in first_pass_plan.index:
+            first_pass_per_length = first_pass_plan.loc[allele]
             real_nonbinders_by_length = df_nonbinders.loc[
                 df_nonbinders.allele == allele
             ].length.value_counts().reindex(lengths).fillna(0)
@@ -296,8 +298,8 @@ class RandomNegativePeptides(object):
         """
         assert self.plan_df is not None, "Call plan() first"
         alleles = []
-        for allele, row in self.plan_df.iterrows():
-            alleles.extend([allele] * int(row.sum()))
+        for allele, row_sum in self.plan_df.sum(axis=1).items():
+            alleles.extend([allele] * int(row_sum))
         assert len(alleles) == self.get_total_count()
         return alleles
 
@@ -323,8 +325,9 @@ class RandomNegativePeptides(object):
         """
         assert self.plan_df is not None, "Call plan() first"
         peptides = []
-        for allele, row in self.plan_df.iterrows():
-            for (length, num) in row.items():
+        lengths = list(self.plan_df.columns)
+        for row_values in self.plan_df.itertuples(index=False, name=None):
+            for (length, num) in zip(lengths, row_values):
                 peptides.extend(
                     random_peptides(
                         num,
@@ -342,6 +345,7 @@ class RandomNegativePeptides(object):
         -------
         int
         """
+        assert self.plan_df is not None, "Call plan() first"
         return self.plan_df.sum().sum()
 
 
@@ -531,6 +535,7 @@ class RandomNegativesPool(object):
             peptides_slice = None
         else:
             peptides_slice = self._current_peptides[offset:end]
+        assert self._current_encoded is not None
         encoded_slice = self._current_encoded[offset:end]
         return peptides_slice, encoded_slice
 

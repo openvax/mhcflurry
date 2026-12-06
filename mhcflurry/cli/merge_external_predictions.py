@@ -214,6 +214,7 @@ def _write_merged_groups(group_specs, out_path, staged_csv):
                     "sha256": sha256_file(path),
                     "rows": len(frame),
                 })
+            assert merged is not None
             merged.to_csv(
                 out_fd, index=False, header=member_index == 0)
             total_rows += len(merged)

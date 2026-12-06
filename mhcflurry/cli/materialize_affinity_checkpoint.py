@@ -81,18 +81,19 @@ def materialize(models_dir, policy, out_models_dir):
             "column %s)" % (policy, checkpoint_column))
 
     checkpoints = []
-    for _, row in manifest.iterrows():
+    for row in manifest.to_dict("records"):
         relative_path = row[checkpoint_column]
+        model_name = row["model_name"]
         if pandas.isna(relative_path):
             raise ValueError(
                 "Model %s has no retained %s checkpoint" % (
-                    row.model_name, policy))
+                    model_name, policy))
         checkpoint = _resolve_checkpoint(source, relative_path)
         if not checkpoint.is_file():
             raise ValueError(
                 "Missing retained %s checkpoint for %s: %s" % (
-                    policy, row.model_name, checkpoint))
-        checkpoints.append((row.model_name, checkpoint))
+                    policy, model_name, checkpoint))
+        checkpoints.append((model_name, checkpoint))
 
     out.parent.mkdir(parents=True, exist_ok=True)
     temporary = out.parent / (".%s.tmp-%s" % (out.name, uuid.uuid4().hex))

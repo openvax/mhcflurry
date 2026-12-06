@@ -193,6 +193,8 @@ class HistogramPercentRankTransform(object):
 
     def to_dict(self):
         """Serialize without the NaN sentinels used in the historical CSV index."""
+        assert self.cdf is not None
+        assert self.bin_edges is not None
         return dict(format="histogram-cdf-v1", cdf=self.cdf.tolist(),
                     bin_edges=self.bin_edges.tolist())
 
@@ -225,6 +227,8 @@ class HistogramPercentRankTransform(object):
         pandas.Series
 
         """
+        assert self.cdf is not None
+        assert self.bin_edges is not None
         return pandas.Series(
             self.cdf, index=[numpy.nan] + list(self.bin_edges) + [numpy.nan])
 
