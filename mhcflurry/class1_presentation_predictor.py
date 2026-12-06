@@ -700,9 +700,9 @@ class Class1PresentationPredictor(object):
             return numpy.array([], dtype=float)
 
         num_chunks = int(numpy.ceil(float(len(peptides)) / PREDICT_CHUNK_SIZE))
-        peptide_chunks = numpy.array_split(peptides, num_chunks)
-        n_flank_chunks = numpy.array_split(n_flanks, num_chunks)
-        c_flank_chunks = numpy.array_split(c_flanks, num_chunks)
+        peptide_chunks = numpy.array_split(numpy.asarray(peptides), num_chunks)
+        n_flank_chunks = numpy.array_split(numpy.asarray(n_flanks), num_chunks)
+        c_flank_chunks = numpy.array_split(numpy.asarray(c_flanks), num_chunks)
 
         iterator = zip(peptide_chunks, n_flank_chunks, c_flank_chunks)
         if verbose > 0:

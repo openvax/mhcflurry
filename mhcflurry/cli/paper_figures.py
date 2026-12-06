@@ -2153,7 +2153,7 @@ def _plot_cysteine_removed_panels(
         "C removed": joined["c_removed"].mean(),
     })
     fig, ax = plt.subplots(figsize=(2.1, 2.2))
-    ax.bar(numpy.arange(len(means)), means.values,
+    ax.bar(numpy.arange(len(means)), means.to_numpy(),
            color=_predictor_color(predictor_info, predictor),
            edgecolor="white", linewidth=0.6)
     ax.set_xticks(numpy.arange(len(means)))
@@ -2676,7 +2676,7 @@ def _generate_proteasome_figures(inputs, writer):
     values = df.groupby(category_col)[value_col].sum().sort_values(ascending=False)
     fig, ax = plt.subplots(figsize=(5.5, 2.7))
     x = numpy.arange(len(values))
-    ax.bar(x, values.values, color=(0.34, 0.46, 0.75),
+    ax.bar(x, values.to_numpy(), color=(0.34, 0.46, 0.75),
            edgecolor="white", linewidth=0.6)
     ax.set_xticks(x)
     ax.set_xticklabels(values.index, rotation=35, ha="right")
