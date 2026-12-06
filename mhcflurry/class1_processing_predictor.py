@@ -408,6 +408,7 @@ class Class1ProcessingPredictor(object):
                 score = predictions
             else:
                 score = score + predictions.to(score.device)
+        assert score is not None
         return score / float(len(self.models))
 
     def check_consistency(self):
@@ -486,8 +487,8 @@ class Class1ProcessingPredictor(object):
             ].copy()
             # Never publish references to missing old members during an
             # incremental save. Use their on-disk configs, not unsaved changes.
-            for _, row in retained.iterrows():
-                paths = [self.weights_path(models_dir, row.model_name)]
+            for row in retained.to_dict("records"):
+                paths = [self.weights_path(models_dir, row["model_name"])]
                 for policy in ("terminal", "best", "best_ap"):
                     filename = row.get("checkpoint_%s_weights" % policy)
                     if pandas.notna(filename) and filename:
@@ -612,9 +613,9 @@ class Class1ProcessingPredictor(object):
         manifest_df = pandas.read_csv(manifest_path, nrows=max_models)
 
         models = []
-        for (_, row) in manifest_df.iterrows():
-            weights_filename = cls.weights_path(models_dir, row.model_name)
-            config = json.loads(row.config_json)
+        for row in manifest_df.to_dict("records"):
+            weights_filename = cls.weights_path(models_dir, row["model_name"])
+            config = json.loads(row["config_json"])
             model = Class1ProcessingNeuralNetwork.from_config(
                 config,
                 weights=load_weights(abspath(weights_filename)))

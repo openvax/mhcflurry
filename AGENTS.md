@@ -17,9 +17,9 @@ Guide for coding agents working in this repo. Read this before touching code.
 ## Repo Shape (read before scripting)
 
 - `develop.sh` — **source** this (`source develop.sh`) to create/activate `.venv` and editable-install. Do not `./develop.sh` (its venv activation won't persist).
-- `lint.sh` — `ruff check mhcflurry/ test/` (note: tests live in `test/`, singular).
+- `lint.sh` — `ruff check mhcflurry/ test/` + `ty check --error-on-warning` on `mhcflurry/` (note: tests live in `test/`, singular).
 - `test.sh` — runs `python -m pytest test/` (or forwards arguments to `python -m pytest "$@"`) so PyTorch can see MPS accelerators on macOS.
-- `pyproject.toml` — packaging, Ruff, and pytest configuration.
+- `pyproject.toml` — packaging, Ruff, ty, and pytest configuration.
 - `release-notes/<version>.md` — per-version release notes.
 
 mhcflurry does not currently have `deploy.sh` or `format.sh`.
@@ -28,14 +28,14 @@ mhcflurry does not currently have `deploy.sh` or `format.sh`.
 
 Before telling the user a change is "complete":
 
-1. **`./lint.sh`** — must pass (ruff check)
+1. **`./lint.sh`** — must pass (`ruff check` + `ty check --error-on-warning`)
 2. **Run tests**: `./test.sh` (runs `python -m pytest test/`; extra args are forwarded to pytest). On macOS this matters: the generated `pytest` console script can hide PyTorch MPS accelerators. For the slow ML suite you may need downloaded models — see `docker/` or `.github/workflows/ci.yml`.
 3. For a PR: **CI must be green on GitHub**, then merge, then release (see Golden Rule 3).
 
 ## Code Style
 
 - Python 3.11+
-- Lint: ruff (concise output)
+- Lint: ruff (concise output) + `ty check --error-on-warning`
 - Docstrings: numpy style
 - Bugfixes include a regression test where feasible
 - mhcflurry is a trained ML model system — be extremely cautious about changes that could alter predictions without a clear reason. Prediction-affecting changes need empirical validation, not just green tests.

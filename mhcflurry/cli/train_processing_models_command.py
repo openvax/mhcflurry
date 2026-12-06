@@ -64,7 +64,7 @@ from ..cluster_parallelism import cluster_results_from_args
 from ..processing_matching import validate_matched_training_data, sample_validation_mask
 from .parsers import make_train_processing_models_parser
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 # To avoid pickling large matrices to send to child processes when running in
 # parallel, we use this global variable as a place to store data. Data that is
@@ -148,8 +148,8 @@ def run(argv=sys.argv[1:]):
             return main(args)
         except Exception as e:
             print(e)
-            import ipdb  # pylint: disable=import-error
-            ipdb.set_trace()
+            import importlib
+            importlib.import_module("ipdb").set_trace()
             raise
     else:
         return main(args)

@@ -47,6 +47,8 @@ class Class1ProcessingModel(nn.Module):
     PyTorch module for antigen processing prediction.
     """
 
+    sequence_embedding_table: torch.Tensor
+
     def __init__(
             self,
             sequence_dims,

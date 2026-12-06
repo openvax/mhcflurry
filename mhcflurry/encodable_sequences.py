@@ -240,7 +240,7 @@ class EncodableSequences(object):
 
             # For efficiency we handle each supported peptide length using bulk
             # array operations.
-            for (length, sub_df) in df.groupby("length"):
+            for (length, sub_df) in df.groupby(df["length"]):
                 if length < min_length or length > max_length:
                     raise EncodingError(
                         "Sequence '%s' (length %d) unsupported. There are %d "
@@ -256,7 +256,7 @@ class EncodableSequences(object):
                     sub_df.peptide.map(
                         lambda s: numpy.array([
                             get_amino_acid_index(char) for char in s
-                        ])).values)
+                        ])).tolist())
 
                 num_null = max_length - length
                 num_null_left = int(math.ceil(num_null / 2))
@@ -315,7 +315,7 @@ class EncodableSequences(object):
                 fixed_length_sequences = numpy.stack(sub_df.peptide.map(
                     lambda s: numpy.array([
                         get_amino_acid_index(char) for char in s
-                    ])).values)
+                    ])).tolist())
 
                 # Set left edge
                 result[sub_df.index, :length] = fixed_length_sequences
@@ -355,7 +355,7 @@ class EncodableSequences(object):
                 fixed_length_sequences = numpy.stack(sub_df.peptide.map(
                     lambda s: numpy.array([
                         get_amino_acid_index(char) for char in s
-                    ])).values)
+                    ])).tolist())
 
                 # Set left edge
                 result[sub_df.index, :length] = fixed_length_sequences
@@ -407,7 +407,7 @@ class EncodableSequences(object):
                 fixed_length_sequences = numpy.stack(peptides.map(
                     lambda s: numpy.array([
                         get_amino_acid_index(char) for char in s
-                    ])).values)
+                    ])).tolist())
 
                 if alignment_method == "right_pad":
                     # Left align (i.e. pad right): set left edge

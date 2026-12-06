@@ -143,7 +143,7 @@ def _normalize_text(value: Any) -> str:
 
 
 def _first_nonempty_text(
-        row: Mapping[str, Any], *keys: str, default: str = "") -> str:
+        row: Mapping[Any, Any], *keys: str, default: str = "") -> str:
     for key in keys:
         text = _normalize_text(row.get(key))
         if text:
@@ -551,7 +551,7 @@ def adapt_affinity_table(
     lineage_cols = _lineage_columns_present(df)
     endpoint_counts: collections.Counter[str] = collections.Counter()
 
-    for _, row in df.iterrows():
+    for row in df.to_dict("records"):
         kind = _normalize_text(row.get("evidence_kind")).lower()
         peptide = _normalize_text(row.get("peptide")).upper()
         if not peptide or not CANONICAL_PEPTIDE_RE.match(peptide):
@@ -713,7 +713,7 @@ def _adapt_ms_task_table(
     multi_count = 0
     flanked_count = 0
 
-    for _, row in df.iterrows():
+    for row in df.to_dict("records"):
         kind = _normalize_text(row.get("evidence_kind")).lower()
         if kind and kind not in {"ms", "mass_spec", "elution", "eluted_ligand"}:
             exclusions["non_ms_evidence"] += 1
@@ -1008,7 +1008,7 @@ def audit_partition_independence(
 
         ids_by_part: dict[str, set[str]] = {part: set() for part in partitions}
         unresolved_rows = 0
-        for _, row in df.iterrows():
+        for row in df.to_dict("records"):
             part = _normalize_text(row.get(partition_column))
             if not part:
                 continue

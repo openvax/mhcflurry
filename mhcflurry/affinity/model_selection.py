@@ -94,7 +94,7 @@ def model_select(
                         }
                     )
                 )
-                for (_, row) in df.iterrows()
+                for row in df.itertuples(index=False)
             ]
 
             if not numpy.isfinite(df[score_col]).any():

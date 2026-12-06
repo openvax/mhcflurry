@@ -46,7 +46,7 @@ from ..workload_planning import WORKLOAD_AFFINITY_SELECTION, path_size_bytes
 from ..regression_target import from_ic50
 from .parsers import make_select_allele_specific_models_parser
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 
 # To avoid pickling large matrices to send to child processes when running in
@@ -146,6 +146,7 @@ def run(argv=sys.argv[1:]):
         df = None
 
     if args.out_unselected_predictions:
+        assert df is not None
         df["unselected_prediction"] = input_predictor.predict(
             alleles=df.allele.values,
             peptides=df.peptide.values)
@@ -178,6 +179,7 @@ def run(argv=sys.argv[1:]):
                 component_selectors,
                 min_contribution_percent=combined_min_contribution_percent)
         elif scoring == "mse":
+            assert df is not None
             model_selection_kwargs = {
                 'min_models': args.mse_min_models,
                 'max_models': args.mse_max_models,
@@ -188,6 +190,7 @@ def run(argv=sys.argv[1:]):
                 predictor=input_predictor,
                 min_measurements=min_measurements)
         elif scoring == "mass-spec":
+            assert df is not None
             mass_spec_df = df.loc[df.mass_spec]
             model_selection_kwargs = {
                 'min_models': args.mass_spec_min_models,

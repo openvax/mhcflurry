@@ -22,8 +22,8 @@ to ``missing_inputs.md`` and ``manifest.csv`` so a training run can distinguish
 """
 from __future__ import annotations
 
+import importlib
 import json
-import os
 import shutil
 import sys
 from dataclasses import dataclass
@@ -993,10 +993,10 @@ def _scores_from_saved_predictions(
         rows.extend(_scores_for_prediction_group(
             group, index_column, group_value, None, "All", predictor_columns,
             predictor_orientations=predictor_orientations))
-        for length, length_group in group.groupby("length"):
-            if pandas.isnull(length):
+        for raw_length, length_group in group.groupby("length"):
+            if pandas.isnull(raw_length):
                 continue
-            length = int(length)
+            length = int(length_group["length"].iloc[0])
             rows.extend(_scores_for_prediction_group(
                 length_group,
                 index_column,
@@ -1751,7 +1751,7 @@ def _generate_model_selection_figures(inputs, writer):
             ax.set_xlabel(xlabel)
             _despine(ax)
         bottom_margin = 0.0
-        if legend_handles:
+        if legend_handles and legend_labels:
             bottom_margin = min(0.18, 0.4 / figure_height)
             fig.legend(
                 legend_handles,
@@ -2153,7 +2153,7 @@ def _plot_cysteine_removed_panels(
         "C removed": joined["c_removed"].mean(),
     })
     fig, ax = plt.subplots(figsize=(2.1, 2.2))
-    ax.bar(numpy.arange(len(means)), means.values,
+    ax.bar(numpy.arange(len(means)), means.to_numpy(),
            color=_predictor_color(predictor_info, predictor),
            edgecolor="white", linewidth=0.6)
     ax.set_xticks(numpy.arange(len(means)))
@@ -2229,7 +2229,7 @@ def _plot_current_ap_vs_summary(inputs, writer):
     frames = []
     if processing_path.is_file():
         processing = pandas.read_csv(processing_path)
-        for _, row in processing.iterrows():
+        for row in processing.to_dict("records"):
             frames.append({
                 "label": "AP %s" % str(row.get("mode", "")).replace("_", " "),
                 "AUROC": row.get("a_macro_roc_auc"),
@@ -2273,7 +2273,7 @@ def _plot_ap_motif_logo(path, writer):
     import matplotlib.pyplot as plt
 
     try:
-        import logomaker
+        logomaker = importlib.import_module("logomaker")
     except ImportError:
         writer.skip(
             "antigen-processing",
@@ -2325,18 +2325,21 @@ def _plot_ap_motif_from_training(inputs, writer):
         return False
 
     amino_acids = list("ACDEFGHIKLMNPQRSTVWY")
+    aa_to_col = {aa: idx for idx, aa in enumerate(amino_acids)}
     positions = ["N-%d" % i for i in range(5, 0, -1)] + [
         "C+%d" % i for i in range(1, 6)
     ]
-    counts = pandas.DataFrame(0.0, index=positions, columns=amino_acids)
+    count_matrix = numpy.zeros((len(positions), len(amino_acids)), dtype=float)
     for flank_col, offset in (("n_flank", 0), ("c_flank", 5)):
         strings = df[flank_col].fillna("").astype(str)
         for row in strings:
             row = row[-5:] if flank_col == "n_flank" else row[:5]
             row = row.rjust(5, "X") if flank_col == "n_flank" else row.ljust(5, "X")
             for i, aa in enumerate(row):
-                if aa in counts.columns:
-                    counts.iloc[offset + i, counts.columns.get_loc(aa)] += 1.0
+                col = aa_to_col.get(aa)
+                if col is not None:
+                    count_matrix[offset + i, col] += 1.0
+    counts = pandas.DataFrame(count_matrix, index=positions, columns=amino_acids)
     frequencies = counts.divide(counts.sum(axis=1).replace(0, numpy.nan), axis=0)
     fig, ax = plt.subplots(figsize=(6.8, 2.4))
     im = ax.imshow(
@@ -2460,7 +2463,7 @@ def _plot_ap_correlation_panels(correlation_path, training_path, writer):
                 groups, tick_labels=["Included", "Excluded"],
                 showfliers=False)
         except TypeError:
-            ax.boxplot(
+            getattr(ax, "boxplot")(
                 groups, labels=["Included", "Excluded"], showfliers=False)
         ax.set_ylabel("Processing score")
         _despine(ax)
@@ -2581,7 +2584,7 @@ def _plot_ap_correlation_from_saved_predictions(inputs, writer):
         try:
             ax.boxplot(groups, tick_labels=["Hit", "Decoy"], showfliers=False)
         except TypeError:
-            ax.boxplot(groups, labels=["Hit", "Decoy"], showfliers=False)
+            getattr(ax, "boxplot")(groups, labels=["Hit", "Decoy"], showfliers=False)
         ax.set_ylabel("Processing score")
         _despine(ax)
         fig.tight_layout()
@@ -2673,7 +2676,7 @@ def _generate_proteasome_figures(inputs, writer):
     values = df.groupby(category_col)[value_col].sum().sort_values(ascending=False)
     fig, ax = plt.subplots(figsize=(5.5, 2.7))
     x = numpy.arange(len(values))
-    ax.bar(x, values.values, color=(0.34, 0.46, 0.75),
+    ax.bar(x, values.to_numpy(), color=(0.34, 0.46, 0.75),
            edgecolor="white", linewidth=0.6)
     ax.set_xticks(x)
     ax.set_xticklabels(values.index, rotation=35, ha="right")
@@ -2791,8 +2794,8 @@ def _current_model_counts(run_dir):
         return pandas.DataFrame(columns=["component", "models"])
     return (
         pandas.DataFrame(rows, columns=["component", "models"])
-        .groupby("component", as_index=False)["models"]
-        .sum()
+        .groupby("component", as_index=False)
+        .agg({"models": "sum"})
         .sort_values("models", ascending=True)
     )
 
@@ -3055,4 +3058,4 @@ parser = make_parser()
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_argv(os.sys.argv[1:]))
+    raise SystemExit(run_argv(sys.argv[1:]))

@@ -72,7 +72,7 @@ from ..encodable_sequences import EncodableSequences
 from ..regression_target import from_ic50
 from .parsers import make_train_pan_allele_models_parser
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 
 # To avoid pickling large matrices to send to child processes when running in
@@ -189,24 +189,26 @@ def assign_folds(df, num_folds, held_out_fraction, held_out_max, seed=None):
     for (allele, sub_df) in allele_groups:
         medians = sub_df.groupby("peptide").measurement_value.median()
         median_of_medians = medians.median()
-        allele_precomputed[allele] = {
-            "medians": medians,
-            "low_peptides": medians[medians < median_of_medians].index.values,
-            "high_peptides": medians[medians >= median_of_medians].index.values,
-            "held_out_count": int(
-                min(len(medians) * held_out_fraction, held_out_max)),
-            "sub_df_index": sub_df.index,
-            "sub_df_peptide": sub_df.peptide,
-        }
+        allele_precomputed[allele] = (
+            medians,
+            medians[medians < median_of_medians].index.values,
+            medians[medians >= median_of_medians].index.values,
+            int(min(len(medians) * held_out_fraction, held_out_max)),
+            sub_df.index,
+            sub_df.peptide,
+        )
 
     for fold in range(num_folds):
         result_df["fold_%d" % fold] = True
         for (allele, _sub_df) in allele_groups:
-            cached = allele_precomputed[allele]
-            medians = cached["medians"]
-            low_peptides = cached["low_peptides"]
-            high_peptides = cached["high_peptides"]
-            held_out_count = cached["held_out_count"]
+            (
+                medians,
+                low_peptides,
+                high_peptides,
+                held_out_count,
+                sub_df_index,
+                sub_df_peptide,
+            ) = allele_precomputed[allele]
 
             held_out_peptides = set()
             if held_out_count == 0:
@@ -228,9 +230,8 @@ def assign_folds(df, num_folds, held_out_fraction, held_out_max, seed=None):
                     n=held_out_high_count) if held_out_high_count else set()
                 held_out_peptides = set(held_out_low).union(set(held_out_high))
 
-            sub_df_peptide = cached["sub_df_peptide"]
             result_df.loc[
-                cached["sub_df_index"][sub_df_peptide.isin(held_out_peptides)],
+                sub_df_index[sub_df_peptide.isin(held_out_peptides)],
                 "fold_%d" % fold
             ] = False
 
@@ -364,9 +365,9 @@ def pretrain_network_input_iterator(
                 numpy.tile(usable_alleles, chunk_len),
                 borrow_from=master_allele_encoding,
             )
-            allele_indices_cache[chunk_len] = (
-                allele_encoding_cache[chunk_len].indices.values.copy()
-            )
+            encoded_indices = allele_encoding_cache[chunk_len].indices
+            assert encoded_indices is not None
+            allele_indices_cache[chunk_len] = encoded_indices.values.copy()
 
         if compact_peptide_repeats:
             peptide_values = df.index.values
@@ -409,8 +410,8 @@ def run(argv=sys.argv[1:]):
             return main(args)
         except Exception as e:
             print(e)
-            import ipdb  # pylint: disable=import-error
-            ipdb.set_trace()
+            import importlib
+            importlib.import_module("ipdb").set_trace()
             raise
     else:
         return main(args)

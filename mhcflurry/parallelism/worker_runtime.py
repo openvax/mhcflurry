@@ -88,6 +88,7 @@ def worker_init_entry_point(
         shared_kwargs=None):
     kwargs = {}
     if kwargs_per_process:
+        assert slots is not None and sequence is not None
         # Arguments travel through normal process startup (shared under fork),
         # never a preloaded pipe. Only assignment generations use shared memory.
         with slots.get_lock():

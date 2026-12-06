@@ -295,9 +295,9 @@ def _load_allele_sequences(models_dir, build_alias_map=True):
                 # keys are also unusable because prediction inputs cannot be
                 # canonicalized to them.
                 if _is_non_predictor_pseudosequence(name):
-                    skipped_non_class1.append(name)
+                    skipped_non_class1.append(str(name))
                 else:
-                    skipped_unparseable.append(name)
+                    skipped_unparseable.append(str(name))
                 continue
             if normalized in renormalized and name != normalized:
                 existing = renormalized[normalized]
@@ -466,10 +466,10 @@ def load_predictor(
     allele_to_allele_specific_models = collections.defaultdict(list)
     class1_pan_allele_models = []
     all_models = []
-    for (_, row) in manifest_df.iterrows():
+    for row in manifest_df.to_dict("records"):
         weights_filename = predictor_class.weights_path(
-            models_dir, row.model_name)
-        config = json.loads(row.config_json)
+            models_dir, row["model_name"])
+        config = json.loads(row["config_json"])
 
         model = Class1NeuralNetwork.from_config(
             config,
@@ -491,17 +491,17 @@ def load_predictor(
             if not exists(checkpoint_path):
                 raise IOError(
                     "Missing retained %s checkpoint for %s: %s" % (
-                        policy, row.model_name, checkpoint_path))
+                        policy, row["model_name"], checkpoint_path))
             model.set_checkpoint_weights_loader(
                 policy,
                 partial(load_weights, checkpoint_path),
                 weight_path=checkpoint_path,
             )
-        if row.allele == "pan-class1":
+        if row["allele"] == "pan-class1":
             class1_pan_allele_models.append(model)
         else:
             allele_to_allele_specific_models[
-                to_canonical(row.allele)].append(model)
+                to_canonical(row["allele"])].append(model)
         all_models.append(model)
 
     manifest_df["model"] = all_models
@@ -557,7 +557,7 @@ def load_predictor(
     )
     if allele_to_sequence is not None:
         result.allele_to_canonical = allele_to_canonical
-    if optimization_level >= 1:
+    if optimization_level is not None and optimization_level >= 1:
         optimized = result.optimize()
         logging.info(
             "Model optimization %s",
