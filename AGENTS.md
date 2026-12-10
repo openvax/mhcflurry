@@ -1,77 +1,71 @@
 # AGENTS.md — mhcflurry
 
-Guide for coding agents working in this repo. Read this before touching code.
-
+Guide for coding agents working in `mhcflurry`. Read this before touching code.
 ---
 
 ## Golden Rules
 
-1. **Never commit to `master` or `main`.** Always `git checkout -b <feature-branch>` before editing. Land via PR.
-2. **Every PR bumps the version.** Even doc-only PRs — at minimum a patch bump in the package's `__init__.py` / `_version.py`.
-3. **For an authorized release, "done" means merged AND released.** Follow the package release procedure in `CONTRIBUTING.md` and the model release procedure in `scripts/release/README.md`. Publishing a GitHub release triggers PyPI; pushing a tag alone does not. A review or release-preparation request does not authorize publication.
-4. **File problems as issues, don't silently work around them.** If you hit a bug here or in a sibling openvax/pirl-unc repo, open a GitHub issue on the correct repo and link it from the PR.
-5. **After a PR ships, look for the next block of work.** Read open issues across the relevant openvax repos, group by dependency + urgency. Prefer *foundational* changes that unblock multiple downstream improvements; otherwise chain the smallest independent improvements.
-
+1. **Never commit to `master`.** Always `git checkout -b <feature-branch>` before editing and land via PR.
+2. **Every PR bumps the version.** Even doc-only or tooling PRs get at minimum a patch bump in `mhcflurry/version.py`, committed in the PR itself.
+3. **"Done" means merged AND deployed to PyPI.** Never stop at merge. After CI is green and the PR merges, follow the package release procedure in `CONTRIBUTING.md` (and `scripts/release/README.md` for model releases) to publish the GitHub release — publishing a GitHub release triggers PyPI (pushing a tag alone does not). Verify the new version is live on PyPI (`pip index versions mhcflurry`). Skipping deploy = task not done.
+4. **File problems as issues — don't silently work around them.** If you hit a bug here or in a sibling OpenVax / PIRL-UNC repo, open a GitHub issue on the owning repo and link it from the PR.
+5. **After a PR ships, triage and look for the next block of work.** Close superseded issues as you notice them, then read open issues across the relevant OpenVax repos and prioritize foundational changes that unblock downstream libraries.
 ---
 
-## Repo Shape (read before scripting)
+## OpenVax Ecosystem Standards
 
-- `develop.sh` — **source** this (`source develop.sh`) to create/activate `.venv` and editable-install. Do not `./develop.sh` (its venv activation won't persist).
-- `lint.sh` — `ruff check mhcflurry/ test/` + `ty check --error-on-warning` on `mhcflurry/` (note: tests live in `test/`, singular).
-- `test.sh` — runs `python -m pytest test/` (or forwards arguments to `python -m pytest "$@"`) so PyTorch can see MPS accelerators on macOS.
-- `pyproject.toml` — packaging, Ruff, ty, and pytest configuration.
-- `release-notes/<version>.md` — per-version release notes.
-
-mhcflurry does not currently have `deploy.sh` or `format.sh`.
-
-## Before Completing Any Task
-
-Before telling the user a change is "complete":
-
-1. **`./lint.sh`** — must pass (`ruff check` + `ty check --error-on-warning`)
-2. **Run tests**: `./test.sh` (runs `python -m pytest test/`; extra args are forwarded to pytest). On macOS this matters: the generated `pytest` console script can hide PyTorch MPS accelerators. For the slow ML suite you may need downloaded models — see `docker/` or `.github/workflows/ci.yml`.
-3. For a PR: **CI must be green on GitHub**, then merge, then release (see Golden Rule 3).
-
-## Code Style
-
-- Python 3.11+
-- Lint: ruff (concise output) + `ty check --error-on-warning`
-- Docstrings: numpy style
-- Bugfixes include a regression test where feasible
-- mhcflurry is a trained ML model system — be extremely cautious about changes that could alter predictions without a clear reason. Prediction-affecting changes need empirical validation, not just green tests.
-
+- **Universal dependency floors**: Python **3.11+**, **NumPy 2+ (`numpy>=2,<3`)**, and **Pandas 3+ (`pandas>=3,<4`)** (for packages that use NumPy/Pandas). Do not add or preserve Python <3.11, NumPy 1.x, or Pandas 2.x compatibility shims.
+- **Reuse shared OpenVax libraries**:
+  - Use **`datacache`** for downloading, caching, and managing external files or datasets — do not reimplement ad-hoc download/cache logic.
+  - Use **`mhcgnomes`** for parsing, normalizing, and classifying MHC allele, gene, and species names — never use `startswith("HLA-")` or string/regex hacks (alleles are not always human).
+  - Reuse sibling OpenVax libraries (`pyensembl`, `varcode`, `isovar`, `mhctools`, `topiary`, `mhcseqs`, `gtfparse`, `serializable`, `orfdata`, `oncoref`, etc.) rather than duplicating their logic downstream.
+- **Simple Python API + thin CLI**: Design a clean, composable Python API first, and expose user workflows through the `mhcflurry` CLI (`mhcflurry`, `mhcflurry-downloads`, `mhcflurry-predict`, `mhcflurry-predict-scan`) calling that API. Avoid proliferating one-off scripts in `scripts/` or the repo root — promote reusable workflows into the library API and CLI, and delete superseded one-offs.
+- **Living Technical Report & Preprints**:
+  - Maintain a **living Technical Report** (e.g., `docs/technical-report.md` or `docs/technical-report/`) covering architecture, scientific methods, data sources, benchmarks/validation, and design decisions. Stamp it with the **package version and date** whenever updated so it stays synchronized with the code.
+  - Keep **preprints** (e.g., `preprints/<YYYY-MM-DD>-<slug>/` or `paper/`) as frozen, dated point-in-time snapshots for bioRxiv/JOSS/journal submissions. Do not retroactively mutate a published preprint snapshot to track later code changes — evolve the living Technical Report instead and cut a new dated snapshot when preparing a new submission or revision.
 ---
 
-## Workflow Orchestration
+## Code Style & Testing (OpenVax Conventions)
 
-### 1. Upfront Planning
-- For any non-trivial task (3+ steps or architectural): write a short spec first. If something goes sideways, STOP and re-plan — don't keep pushing.
-
-### 2. Verification Before Done
-- Never claim complete without proof: tests green, CI green, release tagged.
-- For model or training changes: include before/after metrics on a held-out set.
-
-### 3. Autonomous Bug Fixing
-- Given a bug report: just fix it. Point at logs/errors/failing tests and resolve them without hand-holding.
-
-### 4. Demand Elegance (Balanced)
-- For non-trivial changes pause and ask "is there a more elegant way?" — skip for trivial fixes.
-- Treat workarounds as bugs, not new abstractions. Rip out legacy paths decisively rather than accumulating special cases.
-
-### 5. Issue Triage After Each Ship
-- Close superseded/outdated issues as you notice them.
-- New problems mid-task → file as issues (on the right repo, even if it's not this one), don't bury.
-
+- **Design**: Prefer small, focused modules organized around domain concepts, clean pure functions, and lightweight immutable/slotted value objects (`dataclass(frozen=True)`, `__slots__`, or `Serializable`) over deep inheritance or speculative abstractions. Keep diffs small and blast radius minimal; find root causes and remove legacy workarounds decisively.
+- **Public API**: Export reusable domain logic explicitly from `mhcflurry/__init__.py` (`__all__`) with **NumPy-style docstrings** (`Parameters` / `Returns`). Use `logging.getLogger(__name__)` rather than `print()` in library code.
+- **Testing** (pre-LLM OpenVax style):
+  - Write plain top-level `def test_*():` pytest functions with plain `assert` statements — avoid `unittest.TestCase` and unnecessary `class Test*` wrappers.
+  - Prefer testing against real domain objects and small, realistic biological fixtures (under `test/data/` or `test/fixtures/`) over heavy `unittest.mock.patch` mocking of internals.
+  - Include a regression test for every bugfix where feasible.
+  - Avoid tautological tests (e.g., reasserting `pyproject.toml` dependency lists or checking only that a symbol is exported without exercising its behavior).
+- **Scientific domain knowledge**: Before changing code or curated data that expresses immunology or genomics semantics, check primary sources (papers, IPD-MHC, IMGT/HLA, UniProt, GenBank, Ensembl/GTF specs). If existing code contradicts primary literature, flag the inconsistency rather than guessing.
 ---
 
-## Core Principles
+## Design Preferences & Anti-Slop Rules
 
-- **Simplicity first.** Minimal diffs, minimal abstractions.
-- **No laziness.** Find root causes; no temporary fixes, no empty-category fudges.
-- **Minimal blast radius.** Touch only what the task requires.
+- **No private-helper sprawl or weird sidecars**: I hate private helpers: give real logic properly structured, non-private functions with clear responsibility and public APIs. Don't hide useful behavior in `_private` helpers, weird edge-case fields (like `_bind`), or random sidecar/top-level modules (put test/fixture builders under `tests/` or `data/`, not package root).
+- **Kill dead shims, empty extras, and weird knobs**: Don't keep empty `pyproject.toml` extras, legacy aliases, or bizarre flags (`allow_ambiguous`, `--help-all` when `--help` should already show it) "just in case." Don't be lazy and hide behind frozen-hash/receipt excuses to keep ugly or misleading names; care about clean, uniform scientific semantics over hash ceremony.
+- **Real data subsets & biological sanity checks**: Synthetic unit tests miss real bugs. Add compact unit tests on real data subsets and sanity-check rules against canonical positive controls (e.g., any rule system that throws out a clinically validated positive like PRAME is being too cautious). Get rid of wasted, pointless, or brittle wall-clock tests.
+- **Fail early and loudly**: Never silently drop, misalign, or fall back when inputs fall outside what's supported; keep machine-parsed identifiers clean (no spaces or parens in FASTA/output names). Self-review every PR diff and check downstream OpenVax impact even when CI is green.
+- **Stop generating gigabytes of waste**: Clean up temporary worktrees, scratch clones, duplicate MkDocs builds, and multi-GB `output/` or `.cache/` folders inside repos and `/tmp`. Extract what you need and delete the rest; reuse `datacache` and shared caches instead of re-downloading per task.
+- **Version data separately & release bottom-up**: Version curated datasets as separate checksummed data releases (fetched via `datacache`) instead of coupling them to Python library versions. When changes span repos, merge and deploy upstream deps first (`datacache`/`gtfparse`/`serializable`/`mhcgnomes` -> `pyensembl`/`orfdata`/`mhctools` -> `varcode`/`isovar`/`topiary` -> `vaxrank`), and keep any shared dev venv clean and distinct from repo-local release environments.
+- **Don't be a slop machine (docs, figures, CLIs)**: De-slop prose: cut promotional hype (*"one-line change"*) and em-dash filler, and link/explain sibling packages and domain jargon on first mention. Keep living Technical Reports and preprints in Markdown -> PDF with independent, readable single-panel figures (not squished multi-panel grids). Keep CLI `--help` complete, naming consistent, and colors/tab-completion subtle and uniform across libraries.
+---
 
-## Scientific Domain Knowledge
+## Verification & Scripts
 
-- If a change touches immunology/genomics semantics, check primary sources (papers, UniProt, GenBank) before edits.
-- If the code expresses a scientific model at odds with your understanding, flag it — don't silently "fix" it into something wrong.
-- Use `mhcgnomes` for MHC allele parsing. Never `startswith("HLA-")` or other string hacks — alleles aren't always human.
+Before considering any task complete:
+
+1. **`./lint.sh`** — runs `ruff check mhcflurry/ test/` and `ty check --error-on-warning` on `mhcflurry/` (must pass)
+2. **`./test.sh`** — runs `python -m pytest test/` (extra args forwarded; must pass)
+3. For a PR: **CI must be green on GitHub**, then merge and publish the GitHub release (see Golden Rule 3).
+
+### Scripts
+
+- `source develop.sh` — **source** this (do not `./develop.sh`) to create/activate `.venv` and editable-install so the activation persists
+- `./lint.sh` — `ruff check mhcflurry/ test/` + `ty check --error-on-warning` on `mhcflurry/` (note: tests live in `test/`, singular)
+- `./test.sh` — runs `python -m pytest test/` so PyTorch can see MPS accelerators on macOS (the generated `pytest` console script can hide MPS). For the slow ML suite, downloaded models may be required (see `docker/` or `.github/workflows/ci.yml`)
+- No `deploy.sh` or `format.sh`: package releases go through `CONTRIBUTING.md` and model releases through `scripts/release/README.md`
+---
+
+## Repo Specifics (mhcflurry)
+
+- **ML prediction caution**: `mhcflurry` is a trained ML model system — be extremely cautious about changes that could alter predictions without a clear reason. Prediction-affecting or training changes require empirical before/after metrics on a held-out set, not just green unit tests.
+- Per-version release notes live in `release-notes/<version>.md`.
+- Note: top-level `.md` files and `mhcflurry/version.py` run the fast `light` CI path (`scripts/classify_ci_changes.py`).
