@@ -117,7 +117,11 @@ available_bytes() {
 }
 
 CPUS=$(cpu_count)
-CPU_CAP=$(cpu_cap "$CPUS")
+if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
+    CPU_CAP=$CPUS
+else
+    CPU_CAP=$(cpu_cap "$CPUS")
+fi
 
 avail=""
 if avail=$(available_bytes 2>/dev/null) && [[ -n "$avail" ]]; then
