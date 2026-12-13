@@ -719,3 +719,15 @@ def test_no_runtime_warnings_for_unsupported_rows(downloaded_predictor):
     assert not numpy.isnan(df.loc[df.peptide == "SIINFEKL", "prediction"].iloc[0])
     assert numpy.isnan(df.loc[df.peptide == "SSSN", "prediction"].iloc[0])
     assert numpy.isnan(df2["prediction"].iloc[0])
+
+
+def test_full_save_retires_old_optimization_metadata(tmp_path):
+    directory = str(tmp_path)
+    old = {"note": "previous"}
+    Class1AffinityPredictor(optimization_info=old).save(directory, write_metadata=False)
+    replacement = Class1AffinityPredictor()
+    replacement.save(directory, model_names_to_write=[], write_metadata=False)
+    assert Class1AffinityPredictor.load(directory, optimization_level=0).optimization_info == old
+
+    replacement.save(directory, write_metadata=False)
+    assert Class1AffinityPredictor.load(directory, optimization_level=0).optimization_info == {}

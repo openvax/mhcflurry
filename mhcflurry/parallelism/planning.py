@@ -46,33 +46,7 @@ from ..workload_planning import (
 )
 
 
-# ----- Auto DataLoader prefetch worker count --------------------------------
-#
-# ``dataloader_num_workers`` controls child processes for the streaming
-# pretraining DataLoader. The standard affinity fit() loop is device-resident
-# and forms minibatches by indexing tensors directly, so this knob does not
-# control affinity fine-tuning.
-#
-# The pretraining trade-off:
-#
-# * 0 -> in-process batch building. No spawn cost; no parallel prefetch.
-#   Acceptable on tiny/CPU-only configs.
-# * 1 -> one prefetcher per fit() worker. Hides some CSV/encoding/collation
-#   work behind the GPU step.
-# * 2-4 -> multiple prefetchers feed batches in parallel. Past 4 we hit
-#   diminishing returns on most boxes from PyTorch queue and process
-#   scheduling overhead.
-#
-# This auto-resolver picks per-fit-worker prefetch count from:
-#   * total vCPUs (default ``os.cpu_count()``)
-#   * fit-worker count (NUM_JOBS or num_gpus × max_workers_per_gpu)
-#   * total RAM in GB (optional, for tight-RAM boxes)
-#   * optional expert hard cap (none by default)
-#
-# Intent: the recipe pins ``DATALOADER_NUM_WORKERS=auto`` and the orchestrator
-# computes the right value per box. Hardware tier mismatches like the
-# L40S-tuned "1" landing on a 176-vCPU 8×A100 box can't recur.
-
+# Streaming DataLoader prefetch is capped per process to limit queue overhead.
 _AUTO_DATALOADER_HARD_CAP_DEFAULT = 4
 
 # Approximate RSS that one DataLoader child holds: torch + mhcflurry imports
@@ -423,46 +397,10 @@ def auto_dataloader_num_workers(
         ``MHCFLURRY_AUTO_DATALOADER_HARD_CAP``); beyond this, process/queue
         overhead reduced measured throughput.
 
-    Notes
-    -----
-    1. **Serial / no GPU work**: if ``num_fit_workers <= 0``, return 0.
-       The caller will run fit() in-process; spawning children would buy
-       nothing and cost a process-fork.
-    2. **CPU budget per fit-worker**: ``cpu_per_fit = vcpus // num_fit_workers``.
-       Each DL child needs ~``_AUTO_DATALOADER_CORES_PER_CHILD`` (=2)
-       physical cores to keep up with fancy-indexing + collate without
-       starving the main fit-worker's OMP/MKL pool.
-    3. **CPU cap**: ``cpu_cap = cpu_per_fit // 2``.
-    4. **RAM cap** (when ``ram_gb`` is provided): each DL child holds
-       ~``_AUTO_DATALOADER_RAM_PER_CHILD_GB`` (=0.5) GB of RSS for the
-       torch+mhcflurry imports; the main fit-worker baseline is
-       ~``_AUTO_DATALOADER_RAM_BASELINE_PER_FIT_GB`` (=2.0) GB.
-       ``ram_cap = max(0, (ram_per_fit_gb - 2.0) / 0.5)``.
-    5. **Throughput cap**: ``min(cpu_cap, ram_cap, hard_cap)``.
-    6. **Floor**: return 0 when any CPU, RAM or explicit hard cap is 0.
-       Otherwise the minimum is 1.
-
-    **Edge cases**
-
-    * ``num_fit_workers > vcpus`` → ``cpu_per_fit = 0``, ``cpu_cap = 0``,
-      result 0. The main fit-workers themselves are oversubscribed; adding
-      DL children would make it worse.
-    * ``ram_gb`` very small (e.g. < 2 GB / fit) → ``ram_cap = 0``, falls back
-      to in-process batching to preserve correctness over throughput.
-    * ``hard_cap`` env override of ``0`` → forces in-process for diagnostics.
-
-    **Cross-checks (see test_orchestrator_helpers.py)**
-
-    * 8×A100-80GB Verda (176v / 16 fit / 400G) → 4
-    * 8×A100-40GB (176v / 8 fit / 400G) → 4
-    * 8×L40S (96v / 16 fit / 200G) → 3
-    * Single A100 80G Lambda (30v / 2 fit / 200G) → 4
-    * Single A100 80G tight (16v / 2 fit / 64G) → 4
-    * Single T4 (8v / 1 fit / 16G) → 4
-    * CPU 8-thread (8v / 0 fit) → 0
-    * Tight cluster node (32v / 16 fit / 64G) → 1
-    * RAM-starved (176v / 16 fit / 32G) → 0
+    A zero cap disables prefetch. Negative caps raise ValueError.
     """
+    if hard_cap is not None and hard_cap < 0:
+        raise ValueError("hard_cap must be nonnegative")
     if num_fit_workers is None or int(num_fit_workers) <= 0:
         return 0
     num_fit_workers = int(num_fit_workers)
@@ -491,21 +429,6 @@ def auto_dataloader_num_workers(
     chosen = min(hard_cap, cpu_cap)
     if ram_cap is not None:
         chosen = min(chosen, ram_cap)
-
-    # Floor at 1 when the box has CPU + RAM + cap headroom; floor at 0
-    # when ANY of cpu_cap / ram_cap / hard_cap is itself 0 (the user or
-    # the box explicitly forced in-process batching). The 1-floor exists
-    # so capable boxes don't accidentally disable prefetch when integer
-    # division rounds down to 0; it must not override an explicit 0.
-    if (
-        cpu_cap == 0
-        or (ram_cap is not None and ram_cap == 0)
-        or hard_cap == 0
-    ):
-        chosen = 0
-    else:
-        chosen = max(1, chosen)
-    chosen = max(0, chosen)
 
     logging.info(
         "auto_dataloader_num_workers: chose %d (num_fit_workers=%d, vcpus=%d, "

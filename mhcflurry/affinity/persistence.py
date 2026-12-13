@@ -18,6 +18,7 @@ import json
 import logging
 import sys
 from functools import partial
+from pathlib import Path
 from os import makedirs, mkdir
 from os.path import abspath, commonpath, dirname, exists, join, realpath, relpath
 
@@ -126,8 +127,8 @@ def save_predictor(predictor, models_dir, model_names_to_write=None, write_metad
     write_metadata : boolean, optional
         Whether to write optional metadata
     """
-    if model_names_to_write is None:
-        # Write all models
+    full_save = model_names_to_write is None
+    if full_save:
         model_names_to_write = list(predictor.manifest_df.model_name.values)
         write_model_artifacts = True
     else:
@@ -234,14 +235,12 @@ def save_predictor(predictor, models_dir, model_names_to_write=None, write_metad
 
     save_percent_rank_transforms(models_dir, predictor.allele_to_percent_rank_transform)
 
+    optimization_path = Path(models_dir) / "optimization_info.json"
     if write_model_artifacts and predictor.optimization_info:
-        # If the model being saved was optimized, we need to save that
-        # information since it can affect how predictions are performed
-        # (e.g. stitched-together ensembles output concatenated results,
-        # which then need to be averaged outside the model).
-        optimization_info_path = join(models_dir, "optimization_info.json")
-        with open(optimization_info_path, "w") as fd:
+        with optimization_path.open("w") as fd:
             json.dump(predictor.optimization_info, fd, indent=4)
+    elif full_save:
+        optimization_path.unlink(missing_ok=True)
     predictor.models_dir = abspath(models_dir)
 
 
