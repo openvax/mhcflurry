@@ -360,7 +360,7 @@ def run(args):
         _run_figure_family(
             writer, "antigen-processing", "all",
             _generate_processing_notebook_figures,
-            inputs, predictor_info, writer, predictors)
+            inputs, writer)
         _run_figure_family(
             writer, "proteasome", "all",
             _generate_proteasome_figures, inputs, writer)
@@ -2004,8 +2004,7 @@ def _plot_monoallelic_metric_overview(
     writer.save(fig, name, "monoallelic")
 
 
-def _generate_processing_notebook_figures(
-        inputs, predictor_info, writer, predictors):
+def _generate_processing_notebook_figures(inputs, writer):
     no_c_path = inputs.scores_dir / "accuracy_scores.multiallelic.no_C.csv"
     motif_path = inputs.scores_dir / "antigen_processing.motifs.xlsx"
     correlation_path = (
@@ -2015,33 +2014,42 @@ def _generate_processing_notebook_figures(
 
     # Historical no-C tables have no matching assignments/provenance. They
     # must not silently supply processing-performance claims in new reports.
-    if _plot_current_ap_vs_summary(inputs, writer):
-        writer.skip(
-            "antigen-processing",
-            "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-            [no_c_path],
-            "Cysteine-removed score table absent; generated current AP summary only.")
-        writer.skip(
-            "antigen-processing",
-            "fig.4_processing_predictor_plots.auc.ap.c_removed.bar",
-            [no_c_path],
-            "Cysteine-removed score table absent; generated current AP summary only.")
+    generated_current_ap = _plot_current_ap_vs_summary(inputs, writer)
+    if no_c_path.is_file():
+        no_c_missing = []
+        c_removed_note = (
+            "Historical cysteine-removed score table (%s) excluded because "
+            "it lacks matching assignments/provenance." % no_c_path
+        )
+        ap_vs_others_note = (
+            "Matched current AP summary unavailable; historical AP-vs-other "
+            "score table (%s) excluded because it lacks matching "
+            "assignments/provenance." % no_c_path
+        )
     else:
+        no_c_missing = [no_c_path]
+        c_removed_note = "Cysteine-removed multiallelic benchmark scores absent."
+        ap_vs_others_note = "AP-vs-other benchmark table absent."
+    if generated_current_ap:
+        c_removed_note = "%s Generated current AP summary only." % c_removed_note
+
+    for figure_name in (
+        "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
+        "fig.4_processing_predictor_plots.auc.ap.c_removed.bar",
+    ):
         writer.skip(
             "antigen-processing",
-            "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-            [no_c_path],
-            "Cysteine-removed multiallelic benchmark scores absent.")
-        writer.skip(
-            "antigen-processing",
-            "fig.4_processing_predictor_plots.auc.ap.c_removed.bar",
-            [no_c_path],
-            "Cysteine-removed multiallelic benchmark scores absent.")
+            figure_name,
+            no_c_missing,
+            c_removed_note,
+        )
+    if not generated_current_ap:
         writer.skip(
             "antigen-processing",
             "fig.4_processing_predictor_plots.bar.ap_vs_others",
-            [no_c_path],
-            "AP-vs-other benchmark table absent.")
+            no_c_missing,
+            ap_vs_others_note,
+        )
 
     if motif_path.is_file():
         _plot_ap_motif_logo(motif_path, writer)
@@ -2074,145 +2082,6 @@ def _generate_processing_notebook_figures(
             "fig.4_processing_predictor_plots.correlation.included_vs_excluded",
             [correlation_path, training_path],
             "AP correlation and training-data tables absent.")
-
-
-def _read_cysteine_removed_scores(
-        inputs, no_c_path, writer, predictors, predictor_info):
-    if no_c_path.is_file():
-        return _normalize_score_predictors(pandas.read_csv(no_c_path))
-    if inputs.multiallelic_predictions is None:
-        return None
-    return _scores_from_saved_predictions(
-        inputs.multiallelic_predictions,
-        index_column="sample_id",
-        kind="multiallelic",
-        family="antigen-processing",
-        figure="fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-        writer=writer,
-        predictor_orientations=_predictor_orientations(predictor_info),
-        declared_predictors=_predictor_info_names(predictor_info),
-        external_baselines=predictors.external_baselines,
-        row_filter=lambda df: df.loc[
-            ~df.get("peptide", pandas.Series("", index=df.index))
-            .astype(str)
-            .str.contains("C", na=False)
-        ].copy(),
-    )
-
-
-def _plot_cysteine_removed_panels(
-        inputs, no_c, predictor_info, writer, predictors):
-    import matplotlib.pyplot as plt
-
-    full = _read_multiallelic_scores(
-        inputs,
-        writer,
-        "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-        predictors,
-        predictor_info,
-    )
-    if full is None:
-        writer.skip(
-            "antigen-processing",
-            "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-            [inputs.scores_dir / "accuracy_scores.multiallelic.csv"],
-            "Full multiallelic benchmark scores absent.")
-        return
-    no_c = _normalize_score_predictors(no_c)
-    predictor = "presentation_without_flanks_processing_score"
-    full_pivot = _pivot_all_lengths(full, "auc")
-    no_c_pivot = _pivot_all_lengths(no_c, "auc")
-    if predictor not in full_pivot.columns or predictor not in no_c_pivot.columns:
-        writer.skip(
-            "antigen-processing",
-            "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-            [predictor],
-            "AP predictor absent from full or cysteine-removed benchmark.")
-        return
-    joined = pandas.DataFrame({
-        "full": full_pivot[predictor],
-        "c_removed": no_c_pivot[predictor],
-    }).dropna()
-
-    fig, ax = plt.subplots(figsize=(2.5, 2.4))
-    ax.scatter(joined["full"], joined["c_removed"],
-               color=_predictor_color(predictor_info, predictor),
-               s=16, alpha=0.8, edgecolor="white", linewidth=0.2)
-    _add_diagonal(ax, joined["full"], joined["c_removed"])
-    ax.set_xlabel("Full benchmark AUC")
-    ax.set_ylabel("Cysteine removed AUC")
-    _despine(ax)
-    fig.tight_layout()
-    writer.save(
-        fig,
-        "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
-        "antigen-processing")
-
-    means = pandas.Series({
-        "Full": joined["full"].mean(),
-        "C removed": joined["c_removed"].mean(),
-    })
-    fig, ax = plt.subplots(figsize=(2.1, 2.2))
-    ax.bar(numpy.arange(len(means)), means.to_numpy(),
-           color=_predictor_color(predictor_info, predictor),
-           edgecolor="white", linewidth=0.6)
-    ax.set_xticks(numpy.arange(len(means)))
-    ax.set_xticklabels(means.index, rotation=25, ha="right")
-    ax.set_ylabel("Mean AUC")
-    _despine(ax)
-    fig.tight_layout()
-    writer.save(
-        fig,
-        "fig.4_processing_predictor_plots.auc.ap.c_removed.bar",
-        "antigen-processing")
-
-    _plot_ap_vs_others(no_c, predictor_info, writer, predictors)
-
-
-def _plot_ap_vs_others(scores, predictor_info, writer, predictors):
-    import matplotlib.pyplot as plt
-
-    sub = _all_length_rows(scores)
-    comparison_predictors = dict.fromkeys((
-        "presentation_without_flanks_processing_score",
-        "presentation_with_flanks_processing_score",
-        predictors.candidate,
-        *[predictor for predictor, _ in predictors.external_baselines],
-    ))
-    selected_predictors = [
-        predictor for predictor in comparison_predictors
-        if predictor in set(sub["predictor"])
-    ]
-    if not selected_predictors:
-        writer.skip(
-            "antigen-processing",
-            "fig.4_processing_predictor_plots.bar.ap_vs_others",
-            [],
-            "No AP comparison predictors found.")
-        return
-    means = (
-        sub.loc[sub["predictor"].isin(selected_predictors)]
-        .groupby("predictor")["auc"]
-        .mean()
-        .reindex(selected_predictors)
-        .dropna()
-    )
-    fig, ax = plt.subplots(figsize=(3.4, 2.4))
-    x = numpy.arange(len(means))
-    ax.bar(
-        x, means.values,
-        color=[_predictor_color(predictor_info, p) for p in means.index],
-        edgecolor="white", linewidth=0.6)
-    ax.set_xticks(x)
-    ax.set_xticklabels(
-        [_short_label(predictor_info, p) for p in means.index],
-        rotation=30, ha="right")
-    ax.set_ylabel("Mean AUC")
-    _despine(ax)
-    fig.tight_layout()
-    writer.save(
-        fig, "fig.4_processing_predictor_plots.bar.ap_vs_others",
-        "antigen-processing")
 
 
 def _plot_current_ap_vs_summary(inputs, writer):
