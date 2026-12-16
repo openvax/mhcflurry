@@ -1,4 +1,4 @@
-datacache>=1.37.0,<2
+datacache>=1.37.0,<3
 numpy>=2,<3
 pandas>=3,<4
 torch>=2.0.0

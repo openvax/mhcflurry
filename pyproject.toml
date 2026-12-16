@@ -26,7 +26,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dependencies = [
-    "datacache>=1.37.0,<2",
+    "datacache>=1.37.0,<3",
     "pandas>=3,<4",
     "platformdirs",
     "scikit-learn",
