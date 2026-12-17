@@ -15,9 +15,26 @@ predictor.
 ```{doctest}
 >>> from mhcflurry import Class1PresentationPredictor
 >>> predictor = Class1PresentationPredictor.load()
->>> "HLA-A*02:01" in predictor.supported_alleles
-True
 ```
+
+With a pan-only bundle, you can predict immediately. Reading
+`predictor.supported_alleles` builds the full allele index. A prediction for
+a complete canonical entry only validates the requested name. Incomplete
+entries, unresolved aliases and missing keys can require the full index.
+
+To limit the number of resident affinity networks, use
+`Class1PresentationPredictor.load(stream_models=True)` or
+`Class1AffinityPredictor.load(stream_models=True)`. This option requires
+an unmerged pan-only affinity bundle. It reads and releases each member in
+turn for every affinity batch, so keep the weight files available. The
+default merged path is usually faster for repeated predictions. Processing
+models are unchanged.
+
+Presentation percentiles use a separate calibration. Add
+`include_affinity_percentile=True` to `predictor.predict` to request
+affinity ranks. The first rank request parses the saved collection, then
+each requested curve is constructed once. Saving or enumerating mappings
+can require resolving all calibration keys.
 
 ## Predicting for individual peptides
 

@@ -1,5 +1,6 @@
 """Shared method selection and persistence for predictor percentile ranks."""
 
+import io
 import json
 import hashlib
 import os
@@ -191,8 +192,8 @@ def save_percent_rank_transforms(models_dir, transforms):
         temp.unlink(missing_ok=True)
 
 
-def load_percent_rank_transforms(models_dir):
-    """Read new calibrations or historical CSV without refitting either."""
+def percent_rank_source(models_dir):
+    """Snapshot the selected file so deferred reads survive moves and re-saves."""
     directory = Path(models_dir)
     json_path, csv_path = directory / "percent_ranks.json", directory / "percent_ranks.csv"
     use_json = json_path.exists()
@@ -205,19 +206,35 @@ def load_percent_rank_transforms(models_dir):
             "Both percent_ranks.json and percent_ranks.csv exist in %s; an interrupted "
             "calibration save left %s behind. Loading the newer file; remove the stale "
             "one or recalibrate." % (directory, (csv_path if use_json else json_path).name))
-    if use_json:
-        with json_path.open() as stream:
-            payload = json.load(stream)
+    path = json_path if use_json else csv_path
+    return (path.suffix, path.read_bytes()) if path.exists() else None
+
+
+def read_percent_rank_entries(source):
+    """Decode the collection without constructing the individual transforms."""
+    if source is None:
+        return {}
+    suffix, data = source
+    if suffix == ".json":
+        payload = json.loads(data)
         if payload.get("format") != "mhcflurry-percent-ranks-v1":
             raise ValueError("Unsupported percentile collection format")
-        result = {}
-        for name, values in payload["transforms"].items():
-            implementation = (HistogramPercentRankTransform
-                              if values.get("format") == "histogram-cdf-v1"
-                              else CompactPercentRankTransform)
-            result[name] = implementation.from_dict(values)
-        return result
-    if (directory / "percent_ranks.csv").exists():
-        frame = pd.read_csv(directory / "percent_ranks.csv", index_col=0)
-        return {name: HistogramPercentRankTransform.from_series(frame[name]) for name in frame}
-    return {}
+        return payload["transforms"]
+    frame = pd.read_csv(io.BytesIO(data), index_col=0)
+    return dict(frame.items())
+
+
+def decode_percent_rank_entry(values):
+    """Restore a single JSON curve or historical CSV column without refitting."""
+    if isinstance(values, pd.Series):
+        return HistogramPercentRankTransform.from_series(values)
+    implementation = (HistogramPercentRankTransform
+                      if values.get("format") == "histogram-cdf-v1"
+                      else CompactPercentRankTransform)
+    return implementation.from_dict(values)
+
+
+def load_percent_rank_transforms(models_dir):
+    """Read new calibrations or historical CSV without refitting either."""
+    entries = read_percent_rank_entries(percent_rank_source(models_dir))
+    return {name: decode_percent_rank_entry(values) for name, values in entries.items()}
