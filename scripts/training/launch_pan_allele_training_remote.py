@@ -34,7 +34,7 @@ try:
 except ImportError as e:
     raise SystemExit(
         "runplz is required for this launcher. Install it with "
-        "`pip install runplz` or run pan_allele_release_full.sh locally."
+        "`pip install runplz==5.0.0` or run pan_allele_release_full.sh locally."
     ) from e
 
 
@@ -500,11 +500,8 @@ image = (
         "procps",
     )
     .pip_install("pypdf")
-    # The bootstrap re-imports this launcher inside the remote image, so its
-    # runplz runtime must understand every decorator argument used above.
-    # 4.4.2 matches the other maintained Modal launchers and supports the
-    # detached submission and result-receipt contract used by long runs.
-    .pip_install("runplz==4.4.2")
+    # The remote bootstrap re-imports this launcher. Match the release CLI.
+    .pip_install("runplz==5.0.0")
     .pip_install_local_dir(".", editable=True)
 )
 
@@ -517,7 +514,7 @@ app = App(
 @app.function(
     image=image,
     gpu=GPU_TYPE,
-    num_gpus=NUM_GPUS,
+    min_gpus=NUM_GPUS,
     min_gpu_memory=MIN_GPU_MEMORY,
     min_cpu=MIN_CPU,
     min_memory=MIN_MEMORY,
