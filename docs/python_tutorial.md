@@ -28,7 +28,8 @@ To limit the number of resident affinity networks, use
 an unmerged pan-only affinity bundle. It reads and releases each member in
 turn for every affinity batch, so keep the weight files available. The
 default merged path is usually faster for repeated predictions. Processing
-models are unchanged.
+models are unchanged. Pickling embeds all weight arrays for portability.
+Load from a directory to keep unused weights on disk.
 
 Presentation percentiles use a separate calibration. Add
 `include_affinity_percentile=True` to `predictor.predict` to request

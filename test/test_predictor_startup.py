@@ -138,6 +138,36 @@ def test_stream_preserves_members_and_releases_networks(monkeypatch):
     assert calls == [1, 1, 1, 1]
 
 
+def test_stream_survives_serialization(tmp_path):
+    path = get_path("models_class1_presentation", "models/affinity_predictor")
+    kwargs = dict(peptides=["SIINFEKL", "SIINFEQL"], alleles=[A, B],
+                  include_individual_model_predictions=True)
+    ordinary = Class1AffinityPredictor.load(path, max_models=2, optimization_level=0)
+    expected = ordinary.predict_to_dataframe(**kwargs)
+    predictor = Class1AffinityPredictor.load(path, max_models=2, stream_models=True)
+    restored = pickle.loads(pickle.dumps(predictor))
+    predictor.save(tmp_path)
+    for member in predictor.class1_pan_allele_models:
+        assert member.network_weights is None
+        assert member.network_weights_loader is not None
+    for member in restored.class1_pan_allele_models:
+        assert member.network_weights_loader is None
+        assert member.network_weights is not None
+    reloaded = Class1AffinityPredictor.load(tmp_path, stream_models=True)
+    for candidate in (predictor, restored, reloaded):
+        for _ in range(2):
+            pd.testing.assert_frame_equal(
+                candidate.predict_to_dataframe(**kwargs), expected, check_exact=True)
+            assert all(member._network is None for member in candidate.class1_pan_allele_models)
+
+
+def test_stream_rejects_a_member_without_weights(bundle):
+    predictor = Class1AffinityPredictor.load(bundle, stream_models=True)
+    predictor.class1_pan_allele_models[0].network_weights_loader = None
+    with pytest.raises(ValueError, match="requires weights"):
+        predictor.predict(["SIINFEKL"], allele=A)
+
+
 def test_stream_rejects_merging_and_non_pan_bundles(bundle):
     with pytest.raises(ValueError, match="merging"):
         Class1AffinityPredictor.load(bundle, optimization_level=1, stream_models=True)

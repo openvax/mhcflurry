@@ -1592,6 +1592,18 @@ class Class1NeuralNetwork(object):
         """
         return self.get_weights()
 
+    def weights_for_serialization(self):
+        """Read a snapshot without retaining a file-backed member's weights.
+
+        Returns
+        -------
+        list of numpy.ndarray or None
+            Weights to embed in a pickle or save to a model directory.
+        """
+        if self.network_weights_loader is not None:
+            return self.network_weights_loader()
+        return self.get_weights()
+
     def set_weights_list(self, weights, auto_convert_keras=True):
         """
         Set the network weights from a list of numpy arrays.
@@ -1705,12 +1717,13 @@ class Class1NeuralNetwork(object):
         dict
 
         """
-        self.update_network_description()
-        self.load_weights()
+        weights = self.weights_for_serialization()
         for policy in self.available_checkpoint_policies():
             self.get_checkpoint_weights(policy)
         result = dict(self.__dict__)
         result["_network"] = None
+        result["network_weights"] = weights
+        result["network_weights_loader"] = None
         result["checkpoint_weights_loaders"] = {}
         result["prediction_cache"] = None
         return result

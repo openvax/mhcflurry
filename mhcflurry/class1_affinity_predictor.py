@@ -175,12 +175,15 @@ class Class1AffinityPredictor(object):
 
     def _predict_pan_member(self, model, *args, **kwargs):
         if self._stream_models:
-            # Keep the manifest model lazy. Only this call owns the network,
-            # even if prediction raises, and the next batch rereads weights.
-            if model.network_weights_loader is None:
-                raise ValueError("Streaming requires file-backed, unloaded pan models")
+            # The transient member owns the network. Pickles carry the arrays
+            # directly, while directory-backed members can read them on demand.
+            config = model.get_config()
+            if model.network_weights_loader is None and model.network_weights is None:
+                raise ValueError("Streaming requires weights for each pan model")
             model = Class1NeuralNetwork.from_config(
-                model.get_config(), weights_loader=model.network_weights_loader)
+                config, weights=model.network_weights,
+                weights_loader=model.network_weights_loader,
+                weight_paths=model.network_weight_paths)
         return model.predict(*args, **kwargs)
 
     @property

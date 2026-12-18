@@ -158,7 +158,7 @@ def save_predictor(predictor, models_dir, model_names_to_write=None, write_metad
             updated_network_config_jsons.append(
                 json.dumps(row.model.get_config()))
             weights_path = predictor.weights_path(models_dir, row.model_name)
-            save_weights(row.model.get_weights(), weights_path)
+            save_weights(row.model.weights_for_serialization(), weights_path)
             logging.info("Wrote: %s", weights_path)
 
             # A refit may discard one or both previously retained policies.
