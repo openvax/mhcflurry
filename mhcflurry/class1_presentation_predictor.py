@@ -20,8 +20,6 @@ import sys
 import warnings
 import numpy
 import pandas
-import sklearn
-import sklearn.linear_model
 import tqdm
 
 from .version import __version__
@@ -878,7 +876,9 @@ class Class1PresentationPredictor(object):
         sklearn.linear_model.LogisticRegression
         """
         if name is None or name not in self._models_cache:
-            model = sklearn.linear_model.LogisticRegression(
+            from sklearn.linear_model import LogisticRegression
+
+            model = LogisticRegression(
                 **_PRESENTATION_LOGISTIC_REGRESSION_KWARGS)
             if name is not None:
                 assert self.weights_dataframe is not None
@@ -890,6 +890,20 @@ class Class1PresentationPredictor(object):
         else:
             model = self._models_cache[name]
         return model
+
+    def _presentation_scores(self, name, inputs):
+        """Apply the saved binary logistic regression without importing sklearn."""
+        if name in self._models_cache:
+            return self._models_cache[name].predict_proba(inputs.values)[:, 1]
+
+        assert self.weights_dataframe is not None
+        row = self.weights_dataframe.loc[name]
+        values = inputs.to_numpy(dtype=float)
+        if not numpy.isfinite(values).all():
+            raise ValueError("Presentation inputs must be finite")
+        logits = values @ row[self.model_inputs].to_numpy(dtype=float) + row.intercept
+        with numpy.errstate(over="ignore"):
+            return 1.0 / (1.0 + numpy.exp(-logits))
 
     def predict(
             self,
@@ -1080,13 +1094,11 @@ class Class1PresentationPredictor(object):
             if len(df) > 0:
                 model_name = 'with_flanks' if n_flanks is not None else \
                     "without_flanks"
-                model = self.get_model(model_name)
                 input_matrix = df[self.model_inputs]
                 null_mask = input_matrix.isnull().any(axis=1)
                 if null_mask.any():
                     input_matrix = input_matrix.fillna(0.0)
-                df["presentation_score"] = model.predict_proba(
-                    input_matrix.values)[:,1]
+                df["presentation_score"] = self._presentation_scores(model_name, input_matrix)
                 if null_mask.any():
                     df.loc[null_mask, "presentation_score"] = numpy.nan
                 df["presentation_percentile"] = self.percentile_ranks(
@@ -1515,7 +1527,7 @@ class Class1PresentationPredictor(object):
 
 
     @classmethod
-    def load(cls, models_dir=None, max_models=None):
+    def load(cls, models_dir=None, max_models=None, stream_models=False):
         """
         Deserialize a predictor from a directory on disk.
 
@@ -1532,6 +1544,10 @@ class Class1PresentationPredictor(object):
             Maximum number of affinity and processing (counted separately)
             models to load
 
+        stream_models : bool, default False
+            Stream the unmerged pan-allele affinity networks one at a time.
+            Processing models are unaffected. See Class1AffinityPredictor.load.
+
         Returns
         -------
         `Class1PresentationPredictor` instance
@@ -1540,7 +1556,8 @@ class Class1PresentationPredictor(object):
             models_dir = get_default_class1_presentation_models_dir()
 
         affinity_predictor = Class1AffinityPredictor.load(
-            join(models_dir, "affinity_predictor"), max_models=max_models)
+            join(models_dir, "affinity_predictor"), max_models=max_models,
+            stream_models=stream_models)
 
         processing_predictor_with_flanks = None
         if exists(join(models_dir, "processing_predictor_with_flanks")):

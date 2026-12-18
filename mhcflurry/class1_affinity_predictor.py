@@ -17,6 +17,7 @@ import logging
 import shlex
 import time
 import warnings
+from functools import cached_property
 from os.path import join, abspath, dirname
 from os import environ
 import numpy
@@ -123,19 +124,21 @@ class Class1AffinityPredictor(object):
         if class1_pan_allele_models is None:
             class1_pan_allele_models = []
 
-        self.allele_to_sequence = (
-            dict(allele_to_sequence)
-            if allele_to_sequence is not None else None)  # make a copy
-
+        if isinstance(allele_to_sequence, persistence.PanAlleleTable):
+            self._pan_table = allele_to_sequence
+        else:
+            self.allele_to_sequence = (
+                dict(allele_to_sequence) if allele_to_sequence is not None else None)
+            self.allele_to_canonical = {}
+            if class1_pan_allele_models:
+                assert self.allele_to_sequence
         self._master_allele_encoding = None
-        if class1_pan_allele_models:
-            assert self.allele_to_sequence
 
         self.allele_to_allele_specific_models = allele_to_allele_specific_models
         self.class1_pan_allele_models = class1_pan_allele_models
         self._manifest_df = manifest_df
 
-        if not allele_to_percent_rank_transform:
+        if allele_to_percent_rank_transform is None:
             allele_to_percent_rank_transform = {}
         self.allele_to_percent_rank_transform = allele_to_percent_rank_transform
         self.metadata_dataframes = (
@@ -148,7 +151,40 @@ class Class1AffinityPredictor(object):
 
         self.provenance_string = provenance_string
         self.models_dir = models_dir
-        self.allele_to_canonical = {}  # populated by load()
+
+    _pan_table = None
+    _stream_models = False
+
+    @cached_property
+    def allele_to_sequence(self):
+        """The complete normalized mapping, materialized on public access."""
+        assert self._pan_table is not None
+        return self._pan_table.normalized[0]
+
+    @cached_property
+    def allele_to_canonical(self):
+        """The reverse aliases for the complete normalized mapping."""
+        assert self._pan_table is not None
+        return self._pan_table.normalized[1]
+
+    def _prediction_sequences(self):
+        """Use only verified keys until a lookup needs the complete table."""
+        if self._pan_table is not None and "allele_to_sequence" not in vars(self):
+            return self._pan_table.verified
+        return self.allele_to_sequence or {}
+
+    def _predict_pan_member(self, model, *args, **kwargs):
+        if self._stream_models:
+            # The transient member owns the network. Pickles carry the arrays
+            # directly, while directory-backed members can read them on demand.
+            config = model.get_config()
+            if model.network_weights_loader is None and model.network_weights is None:
+                raise ValueError("Streaming requires weights for each pan model")
+            model = Class1NeuralNetwork.from_config(
+                config, weights=model.network_weights,
+                weights_loader=model.network_weights_loader,
+                weight_paths=model.network_weight_paths)
+        return model.predict(*args, **kwargs)
 
     @property
     def manifest_df(self):
@@ -407,7 +443,16 @@ class Class1AffinityPredictor(object):
         -------
         str
         """
-        # Cache one resolver (built from the already-built load-time maps) so
+        if (self._pan_table is not None and "allele_to_sequence" not in vars(self)
+                and isinstance(raw_name, str)):
+            # Resolve common short forms using the same no-alias first step
+            # as AlleleKeyResolver. Never use an unverified CSV key directly.
+            key = raw_name if raw_name in self._pan_table.raw else normalize_allele_name(
+                raw_name, raise_on_error=False, use_allele_aliases=False)
+            if self._pan_table.exact_key(key):
+                return key
+
+        # Cache one resolver (built from the normalized maps) so
         # the per-row calls in predict_to_dataframe don't reconstruct it each
         # time. Lives in ``self._cache`` so ``clear_cache`` drops it whenever
         # the allele maps change, exactly as ``supported_alleles`` is handled.
@@ -541,7 +586,7 @@ class Class1AffinityPredictor(object):
         )
 
     @staticmethod
-    def load(models_dir=None, max_models=None, optimization_level=None):
+    def load(models_dir=None, max_models=None, optimization_level=None, stream_models=False):
         """
         Deserialize a predictor from a directory on disk.
 
@@ -560,17 +605,33 @@ class Class1AffinityPredictor(object):
             If >0, model optimization will be attempted. Defaults to value of
             environment variable MHCFLURRY_OPTIMIZATION_LEVEL (1 when unset).
 
+        stream_models : bool, default False
+            For inference with an unmerged pan-only bundle, load and release
+            each network per prediction call. Skips automatic merging and
+            requires the original weight files to remain available.
+
         Returns
         -------
         `Class1AffinityPredictor` instance
         """
-        return persistence.load_predictor(
+        if stream_models:
+            if optimization_level not in (None, 0):
+                raise ValueError("Streaming is incompatible with model merging")
+            optimization_level = 0
+        predictor = persistence.load_predictor(
             Class1AffinityPredictor,
             models_dir=models_dir,
             max_models=max_models,
             optimization_level=optimization_level,
             optimization_level_default=OPTIMIZATION_LEVEL,
         )
+        if stream_models:
+            if (not predictor.class1_pan_allele_models
+                    or predictor.allele_to_allele_specific_models
+                    or predictor.optimization_info.get("pan_models_merged")):
+                raise ValueError("Streaming requires an unmerged pan-only bundle")
+            predictor._stream_models = True
+        return predictor
 
     def __repr__(self):
         pieces = ["at 0x%0x" % id(self), "[mhcflurry %s]" % __version__]
@@ -606,6 +667,8 @@ class Class1AffinityPredictor(object):
             Whether optimization was performed
 
         """
+        if self._stream_models:
+            return False
         num_class1_pan_allele_models = len(self.class1_pan_allele_models)
         if num_class1_pan_allele_models > 1:
             if any(
@@ -1405,12 +1468,13 @@ class Class1AffinityPredictor(object):
         kwargs = model_kwargs or {}
         predictions = []
         if self.class1_pan_allele_models:
-            allele_to_sequence = self.allele_to_sequence or {}
+            allele_to_sequence = self._prediction_sequences()
             if canonical not in allele_to_sequence:
                 raise ValueError("No sequences for allele: " + str(canonical))
-            encoding = AlleleEncoding([canonical] * len(peptides), borrow_from=self.master_allele_encoding).compact()
+            encoding = AlleleEncoding(
+                [canonical] * len(peptides), {canonical: allele_to_sequence[canonical]})
             for model in self.class1_pan_allele_models:
-                predictions.append(model.predict(peptides, allele_encoding=encoding,
+                predictions.append(self._predict_pan_member(model, peptides, allele_encoding=encoding,
                     output_index=None if self.optimization_info.get("pan_models_merged") else 0, **kwargs))
         if self.allele_to_allele_specific_models:
             models = self.allele_to_allele_specific_models.get(canonical)
@@ -1504,9 +1568,9 @@ class Class1AffinityPredictor(object):
                 raise ValueError(msg)
             logging.warning(msg)
 
-        allele_to_sequence = self.allele_to_sequence or {}
         normalized_alleles = self._canonicalize_prediction_alleles(
             alleles, throw=throw)
+        allele_to_sequence = self._prediction_sequences()
         unsupported_alleles = sorted({
             allele for allele in normalized_alleles
             if (
@@ -1536,11 +1600,9 @@ class Class1AffinityPredictor(object):
             normalized_alleles[i] for i in supported_allele_indices]
 
         model_obj = self.class1_pan_allele_models[0]
-        master = self.master_allele_encoding
         allele_encoding = AlleleEncoding(
             supported_alleles,
-            borrow_from=master,
-        ).compact()
+            {key: allele_to_sequence[key] for key in supported_alleles})
         (
             allele_encoding_input,
             allele_representations,
@@ -1841,8 +1903,7 @@ class Class1AffinityPredictor(object):
         predictions_array[:] = numpy.nan
 
         if self.class1_pan_allele_models:
-            allele_to_sequence = self.allele_to_sequence or {}
-            master_allele_encoding = self.master_allele_encoding
+            allele_to_sequence = self._prediction_sequences()
             unsupported_alleles = [
                 allele for allele in unique_alleles
                 if allele not in allele_to_sequence
@@ -1867,26 +1928,20 @@ class Class1AffinityPredictor(object):
             row_slice = None
             if mask is None or mask.all():
                 row_slice = slice(None, None, None)  # all rows
-                masked_allele_encoding = AlleleEncoding(
-                    df.normalized_allele,
-                    borrow_from=master_allele_encoding)
+                masked_alleles = df.normalized_allele
                 masked_peptides = EncodableSequences.create(peptides)
             elif mask.sum() > 0:
                 row_slice = mask
-                masked_allele_encoding = AlleleEncoding(
-                    df.loc[mask].normalized_allele,
-                    borrow_from=master_allele_encoding)
+                masked_alleles = df.loc[mask].normalized_allele
                 masked_peptides = EncodableSequences.create(
                     peptides.sequences[mask])
 
             if row_slice is not None:
-                # The following line is a performance optimization that may be
-                # revisited. It causes the neural network to set to include
-                # only the alleles actually being predicted for. This makes
-                # the network much smaller. However, subsequent calls to
-                # predict will need to reset these weights, so there is a
-                # tradeoff.
-                masked_allele_encoding = masked_allele_encoding.compact()
+                # Construct the compact encoding directly, without indexing
+                # every supported allele for a one-allele prediction.
+                masked_allele_encoding = AlleleEncoding(
+                    masked_alleles,
+                    {key: allele_to_sequence[key] for key in masked_alleles.unique()})
 
                 if self.optimization_info.get("pan_models_merged"):
                     # Multiple pan-allele models have been merged into one
@@ -1900,8 +1955,8 @@ class Class1AffinityPredictor(object):
                     predictions_array[row_slice, :num_pan_models] = predictions
                 else:
                     for (i, model) in enumerate(self.class1_pan_allele_models):
-                        predictions_array[row_slice, i] = model.predict(
-                            masked_peptides,
+                        predictions_array[row_slice, i] = self._predict_pan_member(
+                            model, masked_peptides,
                             allele_encoding=masked_allele_encoding,
                             **model_kwargs)
 
