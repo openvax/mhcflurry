@@ -41,12 +41,12 @@ if not (app.repo_root / "pyproject.toml").is_file():
     raise ValueError("Launch from a complete frozen mhcflurry source extraction")
 image = (Image.from_registry("pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime")
          .apt_install("python-is-python3", "bzip2", "build-essential", "git")
-         .pip_install("runplz==4.4.2", "pyarrow", "pypdf", "reportlab")
+         .pip_install("runplz==5.0.0", "pyarrow", "pypdf", "reportlab")
          .pip_install_local_dir(".", editable=True))
 
 
 @app.function(
-    image=image, gpu="A100-40GB", num_gpus=1, min_cpu=8, min_memory=64,
+    image=image, gpu="A100-40GB", min_gpus=1, min_cpu=8, min_memory=64,
     timeout=TIMEOUT, volumes={"/out": VOLUME, "/prior": PRIOR_VOLUME},
     env={"PROCESSING_KERNEL_RUN_ID": RUN_ID,
          "PROCESSING_KERNEL_SOURCE_COMMIT": SOURCE_COMMIT,
