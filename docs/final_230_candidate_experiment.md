@@ -13,13 +13,16 @@ by that correction.
 
 ## Launch on Modal
 
-The maintained launcher uses runplz and a persistent Modal volume. Substitute
-a new run directory and workflow identifier for each independent experiment:
+The maintained launcher uses runplz 5.0.0 and a persistent Modal volume.
+Set `RUNPLZ_MIN_DISK=none` because Modal has no per-function disk setting.
+Use a new run directory and workflow identifier for each independent experiment.
+Give each submission its own local `--outputs-dir`, including when resuming.
 
 ```shell
 MHCFLURRY_RELEASE_RECIPE=final-2.3.0-candidate-v2 \
 MHCFLURRY_RELEASE_DATA_VINTAGE=current \
 RUNPLZ_OUTPUT_VOLUME=mhcflurry-model-training \
+RUNPLZ_MIN_DISK=none \
 MHCFLURRY_RELEASE_OUT=/out/runs/mhcflurry-2.3.0 \
 RUNPLZ_TIMEOUT_SECONDS=86400 \
 MHCFLURRY_RELEASE_VERSION=2.3.0 \
@@ -27,11 +30,13 @@ MHCFLURRY_RELEASE_GIT_COMMIT="$(git rev-parse HEAD)" \
 MHCFLURRY_RELEASE_WORKFLOW_ID=mhcflurry-2.3.0 \
 RELEASE_RANDOM_SEED=42 \
 RUN_RELEASE_EVAL=1 RUN_RELEASE_PLOTS=1 \
-runplz modal scripts/training/launch_pan_allele_training_remote.py --detach
+runplz modal --detach scripts/training/launch_pan_allele_training_remote.py \
+  --outputs-dir /path/to/local/submission
 ```
 
-For detached launches, use `MHCFLURRY_RELEASE_OUT`; runplz owns `RUNPLZ_OUT`.
-The receipt's `mhcflurry_release_out.txt` records the durable volume path.
+For detached launches, use `MHCFLURRY_RELEASE_OUT` and let runplz set `RUNPLZ_OUT`.
+Use `runplz status` and `runplz collect` with the same `--outputs-dir` to check
+the job and retrieve `mhcflurry_release_out.txt`, which records the volume path.
 One Modal invocation is limited to 24 hours. Resume only after verifying that
 the previous worker has exited, using the same source, configuration and run
 path. A failed evaluation is not a reason to retrain completed fits.

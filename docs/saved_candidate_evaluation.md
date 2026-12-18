@@ -6,12 +6,12 @@ training provenance, evaluator commit, and frozen holdout identities.
 
 ```shell
 mhcflurry eval saved-candidate \
-  --candidate /persist/runs/COMPLETED_FULL_RUN \
-  --exact-processing-run /persist/runs/COMPLETED_EIGHT_NETWORK_RUN \
-  --public-root /persist/downloads/2.2.0 \
-  --release-holdout-dir /persist/inputs/release_holdout \
+  --candidate /out/runs/COMPLETED_FULL_RUN \
+  --exact-processing-run /out/runs/COMPLETED_EIGHT_NETWORK_RUN \
+  --public-root /out/downloads/2.2.0 \
+  --release-holdout-dir /out/inputs/release_holdout \
   --source-commit EVALUATOR_COMMIT \
-  --out /persist/runs/NEW_EVALUATION_RUN
+  --out /out/runs/NEW_EVALUATION_RUN
 ```
 
 `--exact-processing-run` supplies an optional historical-data processing replay;
@@ -44,8 +44,23 @@ limits the interpretation of its intervals.
 
 ## Remote execution
 
-`scripts/training/launch_saved_candidate_evaluation_modal.py` runs the same
-command on Modal through runplz. It contains no training stage and keeps outputs
-on the configured persistent volume. Collect the completed output, inspect its
-status and provenance, then use `mhcflurry train snapshot-experiment` to preserve
-a hashed snapshot. A disconnected client is not evidence of job completion.
+The Modal launcher runs evaluation only. Set `SAVED_EVAL_RUN_ID`,
+`SAVED_EVAL_CANDIDATE_RUN`, `SAVED_EVAL_SOURCE_COMMIT` and
+`SAVED_EVAL_SOURCE_SHA256`. Upload the source archive to
+`/inputs/$SAVED_EVAL_RUN_ID/source.tar.gz` on the `mhcflurry-230-final-weights`
+volume. From a clean extraction, use runplz 5.0.0 and a fresh local directory
+for each submission.
+
+```shell
+runplz modal --detach scripts/training/launch_saved_candidate_evaluation_modal.py \
+  --outputs-dir /path/to/local/evaluation
+runplz status --outputs-dir /path/to/local/evaluation
+runplz collect --outputs-dir /path/to/local/evaluation
+```
+
+For live logs, use the `modal app logs` command printed by `runplz status`.
+After success, `runplz collect` retrieves `modal-volume-receipt.json`. The
+launcher mounts the volume at `/out`, so the receipt's container path
+`/out/runs/$SAVED_EVAL_RUN_ID` corresponds to `/runs/$SAVED_EVAL_RUN_ID` on
+the volume. Download that directory with `modal volume get`, check provenance,
+then use `mhcflurry train snapshot-experiment` to preserve a hashed snapshot.
