@@ -2123,7 +2123,7 @@ def _plot_current_ap_vs_summary(inputs, writer):
         ax.set_title(metric)
         ax.set_xticks(x)
         ax.set_xticklabels(df["label"], rotation=35, ha="right")
-        finite = values[numpy.isfinite(values)]
+        finite = values[numpy.isfinite(values.to_numpy())]
         upper = max(1.0, float(finite.max()) * 1.05) if len(finite) else 1.0
         ax.set_ylim(0, upper)
         _despine(ax)

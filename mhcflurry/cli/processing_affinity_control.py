@@ -267,7 +267,7 @@ def _attach_affinity(cohort, data_dir=None, cached_affinity=None):
             "Cached affinity rows do not exactly match the ordered prediction "
             "cohort")
     values = pandas.to_numeric(affinity[AFFINITY_COLUMN], errors="coerce")
-    if not numpy.isfinite(values).all() or (values <= 0).any():
+    if not numpy.isfinite(values.to_numpy()).all() or (values <= 0).any():
         raise ValueError("Cached affinity must be finite and positive")
     result = cohort.copy()
     result["protein_accession"] = affinity.protein_accession.to_numpy()
