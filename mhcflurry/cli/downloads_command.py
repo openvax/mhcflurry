@@ -92,18 +92,14 @@ subparsers = parser.add_subparsers(dest="subparser_name")
 
 parser_fetch = subparsers.add_parser(
     'fetch',
-    help='Download and install released models or supporting data')
+    help='Download and install released models or supporting data',
+    description="Install bundles from the network or local archives. "
+                "Place --quiet or --verbose before fetch.")
 parser_fetch.add_argument(
     'download_name',
     metavar="DOWNLOAD",
     nargs="*",
     help="Items to download (default: release default bundles)")
-parser_fetch.add_argument(
-    "--keep",
-    action="store_true",
-    default=False,
-    help="Deprecated (ignored): datacache manages archive staging automatically; "
-         "use --already-downloaded-dir to retain local archives")
 parser_fetch.add_argument(
     "--force",
     action="store_true",
@@ -116,7 +112,7 @@ parser_fetch.add_argument(
 parser_fetch.add_argument(
     "--already-downloaded-dir",
     metavar="DIR",
-    help="Don't download files, get them from DIR")
+    help="Read existing archives from DIR without downloading them")
 parser_fetch.add_argument(
     "--offline",
     action="store_true",
@@ -243,13 +239,6 @@ def fetch_subcommand(args):
             "No release defined. This can happen when you are specifying "
             "a custom models directory. Specify --release to indicate "
             "the release to download.")
-
-    if getattr(args, "keep", False):
-        logging.warning(
-            "--keep is deprecated and ignored; datacache manages archive "
-            "staging automatically. Use --already-downloaded-dir to retain "
-            "and reuse local archives."
-        )
 
     force = bool(getattr(args, "force", False))
     downloads = get_release_downloads(release)
