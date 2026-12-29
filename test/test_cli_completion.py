@@ -197,7 +197,7 @@ assert not heavy, heavy
     ("mhcflurry predict-scan --seq", {"--sequences", "--sequence-id-column",
                                       "--sequence-column"}),
     ("mhcflurry downloads ", {"fetch", "info", "list", "releases", "path", "url"}),
-    ("mhcflurry downloads fetch --", {"--release", "--keep", "--force", "--offline",
+    ("mhcflurry downloads fetch --", {"--release", "--force", "--offline",
                                       "--already-downloaded-dir"}),
     ("mhcflurry pseudosequences ", {"filename", "legacy", "path", "list"}),
     ("mhcflurry class1-train-pan-allele-models --",
@@ -286,3 +286,11 @@ assert downloads.get_downloads_dir().endswith(%r)
         [sys.executable, "-c", script], env=env, cwd=str(REPO_DIR),
         capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("name", ["mhcflurry", "mhcflurry-downloads"])
+def test_fetch_completion_retires_keep(name, tmp_path):
+    command = "mhcflurry downloads" if name == "mhcflurry" else name
+    options = complete(USER_SCRIPTS[name], command + " fetch --", tmp_path)
+    assert "--already-downloaded-dir" in options
+    assert "--keep" not in options
