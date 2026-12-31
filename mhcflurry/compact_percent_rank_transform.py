@@ -190,7 +190,7 @@ class CompactPercentRankTransform:
             percentile exponentiation underflows. Extrapolation is not an
             empirical guarantee of extreme-tail accuracy.
         """
-        if self.x is None:
+        if self.x is None or self.y is None or self.tail_slopes is None:
             raise ValueError("Percentile transform has not been fitted")
         z = self._coordinates(scores)
         eta = np.interp(z, self.x, self.y)
@@ -225,7 +225,8 @@ class CompactPercentRankTransform:
 
     def to_dict(self):
         """Return a JSON-serializable, explicitly versioned representation."""
-        if self.x is None:
+        if (self.x is None or self.y is None or
+                self.tail_slopes is None or self.reference_bounds is None):
             raise ValueError("Percentile transform has not been fitted")
         return dict(format=self.FORMAT, score_transform=self.score_transform,
                     x=self.x.tolist(), y=self.y.tolist(),

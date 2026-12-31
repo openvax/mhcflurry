@@ -3,6 +3,7 @@
 import math
 from functools import partial
 from threading import Event, Thread
+from typing import Any
 
 from .. import pytorch_sizing
 
@@ -34,7 +35,8 @@ def measure_training_item(work_function, arguments):
     """Run a disposable fit with one optimizer step per configured training phase."""
     item = dict(arguments)
     item.update(resource_probe_only=False, predictor=None, save_to=None, verbose=0)
-    hp = dict(item["hyperparameters"], max_epochs=1)
+    hp: dict[str, Any] = dict(item["hyperparameters"])
+    hp["max_epochs"] = 1
     train_data = dict(hp.get("train_data") or {})
     if train_data.get("pretrain"):
         train_data.update(pretrain_steps_per_epoch=1, pretrain_max_epochs=1,

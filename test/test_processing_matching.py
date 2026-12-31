@@ -168,3 +168,123 @@ def test_paper_processing_plot_does_not_mix_presentation_cohort(tmp_path):
     assert _plot_current_ap_vs_summary(inputs, writer) is True
     assert all(len(ax.patches) == 1 for ax in figures[0].axes)
     plt.close(figures[0])
+
+
+@pytest.mark.parametrize("historical_present", [False, True])
+@pytest.mark.parametrize("with_matched_summary", [False, True])
+def test_paper_processing_skip_manifest_distinguishes_excluded_vs_missing(
+        tmp_path, historical_present, with_matched_summary):
+    pytest.importorskip("matplotlib")
+    from mhcflurry.cli import paper_figures
+
+    assert not hasattr(paper_figures, "_read_cysteine_removed_scores")
+    assert not hasattr(paper_figures, "_plot_cysteine_removed_panels")
+    assert not hasattr(paper_figures, "_plot_ap_vs_others")
+
+    scores_dir = tmp_path / "scores"
+    scores_dir.mkdir()
+    no_c_path = scores_dir / "accuracy_scores.multiallelic.no_C.csv"
+    if historical_present:
+        no_c_path.write_text("predictor,length,auc\nlegacy,all,0.9\n")
+
+    comparison_dir = None
+    if with_matched_summary:
+        comparison_dir = tmp_path / "comparison"
+        (comparison_dir / "processing").mkdir(parents=True)
+        (comparison_dir / "processing" / "cohort.json").write_text(
+            json.dumps({"policy": "matched"}))
+        pandas.DataFrame([dict(
+            mode="short_flanks",
+            a_macro_roc_auc=0.8,
+            a_macro_pr_auc=0.4,
+            a_macro_ppv_at_n=0.43,
+        )]).to_csv(comparison_dir / "processing" / "summary_table.csv", index=False)
+
+    out_dir = tmp_path / "out"
+    writer = paper_figures.FigureWriter(out_dir, ("png",), None)
+    inputs = SimpleNamespace(
+        scores_dir=scores_dir,
+        comparison_dir=str(comparison_dir) if comparison_dir else None,
+        run_dir=None,
+        multiallelic_predictions=None,
+        monoallelic_predictions=None,
+    )
+    paper_figures._generate_processing_notebook_figures(inputs, writer)
+    writer.close()
+
+    by_figure = {row["figure"]: row for row in writer.rows}
+    for figure_name in (
+        "fig.4_processing_predictor_plots.auc.ap.c_removed.scatter",
+        "fig.4_processing_predictor_plots.auc.ap.c_removed.bar",
+    ):
+        row = by_figure[figure_name]
+        assert row["status"] == "skipped"
+        if historical_present:
+            assert row["missing"] == ""
+            assert "excluded" in row["note"].lower()
+            assert "provenance" in row["note"].lower()
+            assert str(no_c_path) in row["note"]
+            assert "absent" not in row["note"].lower()
+        else:
+            assert row["missing"] == str(no_c_path)
+            assert "absent" in row["note"].lower()
+        if with_matched_summary:
+            assert "generated current ap summary only" in row["note"].lower()
+
+    ap_row = by_figure["fig.4_processing_predictor_plots.bar.ap_vs_others"]
+    if with_matched_summary:
+        assert ap_row["status"] == "generated"
+    else:
+        assert ap_row["status"] == "skipped"
+        if historical_present:
+            assert ap_row["missing"] == ""
+            assert "excluded" in ap_row["note"].lower()
+            assert str(no_c_path) in ap_row["note"]
+        else:
+            assert ap_row["missing"] == str(no_c_path)
+            assert "absent" in ap_row["note"].lower()
+
+
+@pytest.mark.parametrize("historical_present", [False, True])
+def test_paper_figures_run_reports_excluded_vs_missing_in_manifest(
+        tmp_path, historical_present):
+    pytest.importorskip("matplotlib")
+    from mhcflurry.cli import paper_figures
+
+    scores_dir = tmp_path / "scores"
+    scores_dir.mkdir()
+    no_c_path = scores_dir / "accuracy_scores.multiallelic.no_C.csv"
+    if historical_present:
+        no_c_path.write_text("predictor,length,auc\nlegacy,all,0.9\n")
+
+    out_dir = tmp_path / "paper"
+    args = paper_figures.make_parser().parse_args([
+        "--scores-dir", str(scores_dir),
+        "--out", str(out_dir),
+        "--formats", "png",
+        "--combined-pdf", "none",
+    ])
+    assert paper_figures.run(args) == 0
+
+    manifest = pandas.read_csv(out_dir / "manifest.csv", keep_default_na=False)
+    missing_md = (out_dir / "missing_inputs.md").read_text()
+    rows = {
+        row["figure"]: row
+        for row in manifest.to_dict("records")
+        if row["family"] == "antigen-processing"
+    }
+    scatter = rows["fig.4_processing_predictor_plots.auc.ap.c_removed.scatter"]
+    bar = rows["fig.4_processing_predictor_plots.auc.ap.c_removed.bar"]
+    ap_bar = rows["fig.4_processing_predictor_plots.bar.ap_vs_others"]
+    assert scatter["note"] == bar["note"]
+    assert scatter["missing"] == bar["missing"]
+    if historical_present:
+        assert scatter["missing"] == ""
+        assert ap_bar["missing"] == ""
+        assert "excluded" in scatter["note"].lower()
+        assert "Missing: `%s`" % no_c_path not in missing_md
+    else:
+        assert scatter["missing"] == str(no_c_path)
+        assert ap_bar["missing"] == str(no_c_path)
+        assert "absent" in scatter["note"].lower()
+        assert "Missing: `%s`" % no_c_path in missing_md

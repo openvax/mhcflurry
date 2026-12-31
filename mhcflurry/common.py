@@ -893,8 +893,10 @@ def amino_acid_distribution(peptides, smoothing=0.0):
     -------
     pandas.Series indexed by amino acids
     """
-    peptides = pandas.Series(peptides)
-    aa_counts = pandas.Series(peptides.map(collections.Counter).sum())
+    counts: collections.Counter[str] = collections.Counter()
+    for peptide in peptides:
+        counts.update(peptide)
+    aa_counts = pandas.Series(counts, dtype=float)
     normalized = aa_counts / aa_counts.sum()
     if smoothing:
         normalized += smoothing
@@ -938,7 +940,9 @@ def random_peptides(num, length=9, distribution=None, rng=None):
 
     if rng is None:
         sampled = numpy.random.choice(
-            distribution.index, p=distribution.values, size=(int(num), int(length))
+            distribution.index.to_numpy(),
+            p=distribution.to_numpy(),
+            size=(int(num), int(length)),
         )
     else:
         sampled = rng.choice(
@@ -1014,16 +1018,16 @@ class NumpyJSONEncoder(json.JSONEncoder):
     JSON encoder (used with json module) that can handle numpy arrays.
     """
 
-    def default(self, obj):
-        if isinstance(obj, numpy.integer):
-            return int(obj)
-        elif isinstance(obj, numpy.floating):
-            return float(obj)
-        elif isinstance(obj, numpy.bool_):
-            return bool(obj)
-        if isinstance(obj, numpy.ndarray):
-            return obj.tolist()
-        return json.JSONEncoder.default(self, obj)
+    def default(self, o):
+        if isinstance(o, numpy.integer):
+            return int(o)
+        elif isinstance(o, numpy.floating):
+            return float(o)
+        elif isinstance(o, numpy.bool_):
+            return bool(o)
+        if isinstance(o, numpy.ndarray):
+            return o.tolist()
+        return json.JSONEncoder.default(self, o)
 
 
 _GENERATE_SH_TEMPLATE = """\

@@ -259,12 +259,12 @@ class FlankingEncoding(object):
                 raw_peptides[idx] = placeholder
                 peptide_lengths[idx] = peptide_max_length
 
-        raw_n_flanks = df["n_flank"].tolist() if n_flank_length > 0 else None
-        raw_c_flanks = df["c_flank"].tolist() if c_flank_length > 0 else None
+        raw_n_flanks = df["n_flank"].tolist() if n_flank_length > 0 else []
+        raw_c_flanks = df["c_flank"].tolist() if c_flank_length > 0 else []
 
         # Precompute 'X' padding strings of every length up to total_width.
         x_pads = ["X" * k for k in range(total_width + 1)]
-        rows = [None] * n
+        rows = [""] * n
         for i in range(n):
             p = raw_peptides[i]
             if n_flank_length > 0:

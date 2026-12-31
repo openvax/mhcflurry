@@ -25,6 +25,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 
 import pandas
 
@@ -135,7 +136,7 @@ def export_training_tables(source_dir, out_dir):
     for manifest_path in _model_manifest_paths(source_dir):
         relative_manifest = manifest_path.relative_to(source_dir).as_posix()
         manifest = pandas.read_csv(manifest_path)
-        for _, manifest_row in manifest.iterrows():
+        for manifest_row in manifest.to_dict("records"):
             config = json.loads(manifest_row["config_json"])
             hyperparameters = config.get("hyperparameters", {}) or {}
             fit_infos = config.get("fit_info", []) or []
@@ -338,7 +339,9 @@ def _copy_artifact(source, target):
 def _environment_record():
     distributions = {}
     for distribution in metadata.distributions():
-        name = distribution.metadata.get("Name")
+        name = distribution.name or (
+            distribution.metadata["Name"] if "Name" in distribution.metadata else None
+        )
         if name:
             distributions[name] = distribution.version
     gpu_query = None
@@ -360,7 +363,7 @@ def _environment_record():
         pass
     return {
         "python": platform.python_version(),
-        "python_executable": os.path.realpath(os.sys.executable),
+        "python_executable": os.path.realpath(sys.executable),
         "platform": platform.platform(),
         "machine": platform.machine(),
         "packages": dict(sorted(distributions.items(), key=lambda item: item[0].lower())),
@@ -548,7 +551,7 @@ def snapshot_experiment(
         "source_archive": source_archive_record,
         "training_tables": training_tables,
         "source_file_count": len(inventory),
-        "copied_source_file_count": sum(row["copied"] for row in inventory),
+        "copied_source_file_count": sum(1 for row in inventory if row["copied"]),
         "supplemental_files": supplemental,
     }
     (temporary / "experiment.json").write_text(

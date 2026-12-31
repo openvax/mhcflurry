@@ -20,8 +20,6 @@ import sys
 import warnings
 import numpy
 import pandas
-import sklearn
-import sklearn.linear_model
 import tqdm
 
 from .version import __version__
@@ -161,6 +159,7 @@ class Class1PresentationPredictor(object):
         """
         List of alleles supported by the underlying Class1AffinityPredictor
         """
+        assert self.affinity_predictor is not None
         return self.affinity_predictor.supported_alleles
 
     @property
@@ -168,6 +167,7 @@ class Class1PresentationPredictor(object):
         """
         (min, max) of supported peptide lengths, inclusive.
         """
+        assert self.affinity_predictor is not None
         return self.affinity_predictor.supported_peptide_lengths
 
     @property
@@ -466,6 +466,7 @@ class Class1PresentationPredictor(object):
                         else None
                     )
                     if chunk_matrix is None:
+                        assert self.affinity_predictor is not None
                         peptides_repeated = EncodableSequences.create(
                             numpy.tile(peptides.sequences, chunk_n)
                         )
@@ -590,6 +591,7 @@ class Class1PresentationPredictor(object):
                         else None
                     )
                     if chunk_matrix is None:
+                        assert self.affinity_predictor is not None
                         peptides_repeated = EncodableSequences.create(
                             numpy.tile(sample_peptides.sequences, chunk_n)
                         )
@@ -619,9 +621,11 @@ class Class1PresentationPredictor(object):
                             if better.any():
                                 best_value[better] = col[better]
                         else:  # "mean"
+                            assert counts is not None
                             best_value[valid] += col[valid]
                             counts[valid] += 1
                 if affinity_pooling == "mean":
+                    assert counts is not None
                     affinity_out = numpy.where(
                         counts > 0,
                         best_value / numpy.where(counts > 0, counts, 1),
@@ -638,6 +642,7 @@ class Class1PresentationPredictor(object):
 
         if include_affinity_percentile:
             if affinity_pooling == "min":
+                assert self.affinity_predictor is not None
                 result_df["affinity_percentile"] = (
                     self.affinity_predictor.percentile_ranks(
                         result_df.affinity.values,
@@ -693,9 +698,9 @@ class Class1PresentationPredictor(object):
             return numpy.array([], dtype=float)
 
         num_chunks = int(numpy.ceil(float(len(peptides)) / PREDICT_CHUNK_SIZE))
-        peptide_chunks = numpy.array_split(peptides, num_chunks)
-        n_flank_chunks = numpy.array_split(n_flanks, num_chunks)
-        c_flank_chunks = numpy.array_split(c_flanks, num_chunks)
+        peptide_chunks = numpy.array_split(numpy.asarray(peptides), num_chunks)
+        n_flank_chunks = numpy.array_split(numpy.asarray(n_flanks), num_chunks)
+        c_flank_chunks = numpy.array_split(numpy.asarray(c_flanks), num_chunks)
 
         iterator = zip(peptide_chunks, n_flank_chunks, c_flank_chunks)
         if verbose > 0:
@@ -871,9 +876,12 @@ class Class1PresentationPredictor(object):
         sklearn.linear_model.LogisticRegression
         """
         if name is None or name not in self._models_cache:
-            model = sklearn.linear_model.LogisticRegression(
+            from sklearn.linear_model import LogisticRegression
+
+            model = LogisticRegression(
                 **_PRESENTATION_LOGISTIC_REGRESSION_KWARGS)
             if name is not None:
+                assert self.weights_dataframe is not None
                 row = self.weights_dataframe.loc[name]
                 model.intercept_ = row.intercept
                 model.coef_ = numpy.expand_dims(
@@ -882,6 +890,20 @@ class Class1PresentationPredictor(object):
         else:
             model = self._models_cache[name]
         return model
+
+    def _presentation_scores(self, name, inputs):
+        """Apply the saved binary logistic regression without importing sklearn."""
+        if name in self._models_cache:
+            return self._models_cache[name].predict_proba(inputs.values)[:, 1]
+
+        assert self.weights_dataframe is not None
+        row = self.weights_dataframe.loc[name]
+        values = inputs.to_numpy(dtype=float)
+        if not numpy.isfinite(values).all():
+            raise ValueError("Presentation inputs must be finite")
+        logits = values @ row[self.model_inputs].to_numpy(dtype=float) + row.intercept
+        with numpy.errstate(over="ignore"):
+            return 1.0 / (1.0 + numpy.exp(-logits))
 
     def predict(
             self,
@@ -1072,13 +1094,11 @@ class Class1PresentationPredictor(object):
             if len(df) > 0:
                 model_name = 'with_flanks' if n_flanks is not None else \
                     "without_flanks"
-                model = self.get_model(model_name)
                 input_matrix = df[self.model_inputs]
                 null_mask = input_matrix.isnull().any(axis=1)
                 if null_mask.any():
                     input_matrix = input_matrix.fillna(0.0)
-                df["presentation_score"] = model.predict_proba(
-                    input_matrix.values)[:,1]
+                df["presentation_score"] = self._presentation_scores(model_name, input_matrix)
                 if null_mask.any():
                     df.loc[null_mask, "presentation_score"] = numpy.nan
                 df["presentation_percentile"] = self.percentile_ranks(
@@ -1370,10 +1390,10 @@ class Class1PresentationPredictor(object):
                         peptide_start + peptide_length + c_flank_length)
                     sequence_names.append(name)
                     position_in_sequence.append(peptide_start)
-                    if not cross_product:
+                    if sample_names is not None:
                         sample_names.append(genotype_name)
                     peptides.append(peptide)
-                    if use_flanks:
+                    if n_flanks is not None and c_flanks is not None:
                         n_flanks.append(
                             sequence[n_flank_start : peptide_start])
                         c_flanks.append(
@@ -1476,6 +1496,7 @@ class Class1PresentationPredictor(object):
 
         # Save underlying predictors
         if write_affinity_predictor:
+            assert self.affinity_predictor is not None
             self.affinity_predictor.save(join(models_dir, "affinity_predictor"))
         if write_processing_predictor:
             if self.processing_predictor_with_flanks is not None:
@@ -1487,6 +1508,7 @@ class Class1PresentationPredictor(object):
 
         if write_weights:
             # Save model coefficients.
+            assert self.weights_dataframe is not None
             self.weights_dataframe.to_csv(join(models_dir, "weights.csv"))
 
         if write_percent_ranks:
@@ -1505,7 +1527,7 @@ class Class1PresentationPredictor(object):
 
 
     @classmethod
-    def load(cls, models_dir=None, max_models=None):
+    def load(cls, models_dir=None, max_models=None, stream_models=False):
         """
         Deserialize a predictor from a directory on disk.
 
@@ -1522,6 +1544,10 @@ class Class1PresentationPredictor(object):
             Maximum number of affinity and processing (counted separately)
             models to load
 
+        stream_models : bool, default False
+            Stream the unmerged pan-allele affinity networks one at a time.
+            Processing models are unaffected. See Class1AffinityPredictor.load.
+
         Returns
         -------
         `Class1PresentationPredictor` instance
@@ -1530,7 +1556,8 @@ class Class1PresentationPredictor(object):
             models_dir = get_default_class1_presentation_models_dir()
 
         affinity_predictor = Class1AffinityPredictor.load(
-            join(models_dir, "affinity_predictor"), max_models=max_models)
+            join(models_dir, "affinity_predictor"), max_models=max_models,
+            stream_models=stream_models)
 
         processing_predictor_with_flanks = None
         if exists(join(models_dir, "processing_predictor_with_flanks")):

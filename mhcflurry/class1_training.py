@@ -12,11 +12,13 @@
 
 """Training and validation helpers for class I neural networks."""
 
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 import gc
 import multiprocessing
 import os
 import time
+from typing import Any
 
 import numpy
 import pandas
@@ -472,16 +474,21 @@ def _make_streaming_batch_dataloader(
     subprocesses.
     """
     effective_workers = _effective_num_workers(num_workers)
-    kwargs = dict(
+    if effective_workers > 0:
+        return torch.utils.data.DataLoader(
+            dataset=dataset,
+            batch_size=None,
+            num_workers=effective_workers,
+            collate_fn=_identity_collate,
+            multiprocessing_context="spawn",
+            prefetch_factor=2,
+        )
+    return torch.utils.data.DataLoader(
         dataset=dataset,
         batch_size=None,
         num_workers=effective_workers,
         collate_fn=_identity_collate,
     )
-    if effective_workers > 0:
-        kwargs["multiprocessing_context"] = "spawn"
-        kwargs["prefetch_factor"] = 2
-    return torch.utils.data.DataLoader(**kwargs)
 
 
 def _batched_validation_loss(
@@ -601,7 +608,7 @@ def _batched_validation_loss(
             )
             loss_accum += tail_loss.item() * tail_size
             weight_accum += tail_size
-    if numerator_accum is not None:
+    if numerator_accum is not None and denominator_accum is not None:
         return (
             numerator_accum / torch.clamp(denominator_accum, min=1.0)
         ).item()
@@ -632,7 +639,7 @@ class PreparedAffinityInputs:
     adjusted_inequalities: numpy.ndarray
     sample_weights: numpy.ndarray | None
     output_indices: numpy.ndarray | None
-    random_negatives_pool: object
+    random_negatives_pool: Any
     random_negative_pool_residency: str
     random_negative_pool_epochs: int
     random_negative_x_allele_base: numpy.ndarray | None
@@ -649,7 +656,7 @@ class PreparedAffinityDeviceData:
     val_indices: numpy.ndarray | None
     val_device_tensors: tuple | None
     val_cache_reused: bool
-    random_neg_template: object
+    random_neg_template: Any
     n_train: int
     n_val: int
 
@@ -658,9 +665,9 @@ class PreparedAffinityDeviceData:
 class StreamingIteratorState:
     """Tracks the streaming DataLoader iterator across restarts and epochs."""
 
-    iterator: object
-    make_iterator: object
-    generator_factory: object
+    iterator: Iterator[Any]
+    make_iterator: Callable[[], Iterator[Any]]
+    generator_factory: Any
     expected_chunk_shape: tuple | None = None
     yielded_values: int = 0
     restarts: int = 0
@@ -897,7 +904,7 @@ def prepare_affinity_inputs(
         x_dict_without_random_negatives=x_dict_without_random_negatives,
         allele_representations=allele_representations,
         y_values=y_values,
-        adjusted_inequalities=adjusted_inequalities,
+        adjusted_inequalities=numpy.asarray(adjusted_inequalities),
         sample_weights=sample_weights,
         output_indices=output_indices,
         random_negatives_pool=random_negatives_pool,

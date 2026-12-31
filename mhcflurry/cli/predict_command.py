@@ -629,17 +629,21 @@ def run(argv=sys.argv[1:]):
         if col not in excluded_cols:
             df[args.prediction_column_prefix + col] = predictions[col]
 
-    csv_kwargs = {
-        "index": False,
-        "sep": args.output_delimiter,
-    }
-    if args.float_format is not None:
-        csv_kwargs["float_format"] = args.float_format
     if args.out:
         try:
-            df.to_csv(args.out, **csv_kwargs)
+            df.to_csv(
+                args.out,
+                index=False,
+                sep=args.output_delimiter,
+                float_format=args.float_format,
+            )
         except OSError as error:
             parser.error(str(error))
         print("Wrote: %s" % args.out, file=sys.stderr)
     else:
-        df.to_csv(sys.stdout, **csv_kwargs)
+        df.to_csv(
+            sys.stdout,
+            index=False,
+            sep=args.output_delimiter,
+            float_format=args.float_format,
+        )

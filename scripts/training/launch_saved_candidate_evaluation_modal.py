@@ -9,8 +9,7 @@ import sys
 import threading
 import time
 
-from runplz import App, Image
-from runplz.backends import modal as runplz_modal
+from runplz import App, Image, ModalConfig
 
 
 VOLUME = "mhcflurry-230-final-weights"
@@ -24,44 +23,32 @@ for value in (RUN_ID, CANDIDATE_RUN, EXACT_RUN):
     if value and (Path(value).name != value or value in (".", "..")):
         raise ValueError("Run IDs must be single directory names")
 
-# Explicit adapter pending runplz #165 (durable detached execution).
-_subprocess_run = runplz_modal.subprocess.run
-
-
-def _modal_detached(command, *args, **kwargs):
-    command = list(command)
-    if command[:2] == ["modal", "run"] and "--detach" not in command:
-        command.insert(2, "--detach")
-    return _subprocess_run(command, *args, **kwargs)
-
-
-runplz_modal.subprocess.run = _modal_detached
-app = App("mhcflurry-" + RUN_ID)
+app = App("mhcflurry-" + RUN_ID, modal_config=ModalConfig(detach=True))
 app.repo_root = Path(__file__).resolve().parents[2]
 if not (app.repo_root / "pyproject.toml").is_file():
     raise ValueError("Launch from a complete clean source archive")
 image = (Image.from_registry("pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime")
          .apt_install("python-is-python3", "bzip2", "build-essential", "git")
-         .pip_install("runplz==4.4.2", "pyarrow", "pypdf", "reportlab")
+         .pip_install("runplz==5.0.0", "pyarrow", "pypdf", "reportlab")
          .pip_install_local_dir(".", editable=True))
 
 
 @app.function(
-    image=image, gpu="A100-40GB", num_gpus=1, min_cpu=8, min_memory=64,
-    timeout=8 * 60 * 60, volumes={"/persist": VOLUME},
+    image=image, gpu="A100-40GB", min_gpus=1, min_cpu=8, min_memory=64,
+    timeout=8 * 60 * 60, volumes={"/out": VOLUME},
     env={"SAVED_EVAL_RUN_ID": RUN_ID, "SAVED_EVAL_SOURCE_COMMIT": SOURCE_COMMIT,
          "SAVED_EVAL_SOURCE_SHA256": SOURCE_SHA256, "SAVED_EVAL_CANDIDATE_RUN": CANDIDATE_RUN,
          "SAVED_EVAL_EXACT_RUN": EXACT_RUN,
          "SAVED_EVAL_PHASE": PHASE,
-         "MHCFLURRY_DATA_DIR": "/persist/downloads",
+         "MHCFLURRY_DATA_DIR": "/out/downloads",
          "MHCFLURRY_DOWNLOADS_CURRENT_RELEASE": "2.2.0",
          "PYTHONUNBUFFERED": "1", "MHCFLURRY_TORCH_COMPILE": "0",
          "MHCFLURRY_TORCH_COMPILE_LOSS": "0", "MHCFLURRY_MATMUL_PRECISION": "highest",
          "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"})
 def evaluate():
-    out = Path("/persist/runs") / RUN_ID
+    out = Path("/out/runs") / RUN_ID
     out.mkdir(parents=True, exist_ok=True)
-    archive = Path("/persist/inputs") / RUN_ID / "source.tar.gz"
+    archive = Path("/out/inputs") / RUN_ID / "source.tar.gz"
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if digest != SOURCE_SHA256:
         raise ValueError("Evaluator source archive hash mismatch")
@@ -80,12 +67,12 @@ def evaluate():
                     "models_class1_pan", "models_class1_pan_variants", "models_class1_processing",
                     "models_class1_presentation", "data_evaluation"], check=True)
     command = ["mhcflurry", "eval", "saved-candidate", "--out", str(out),
-               "--candidate", "/persist/runs/" + CANDIDATE_RUN,
-               "--public-root", "/persist/downloads/2.2.0",
-               "--release-holdout-dir", "/persist/inputs/release_holdout",
+               "--candidate", "/out/runs/" + CANDIDATE_RUN,
+               "--public-root", "/out/downloads/2.2.0",
+               "--release-holdout-dir", "/out/inputs/release_holdout",
                "--source-commit", SOURCE_COMMIT, "--phase", PHASE]
     if EXACT_RUN:
-        command += ["--exact-processing-run", "/persist/runs/" + EXACT_RUN]
+        command += ["--exact-processing-run", "/out/runs/" + EXACT_RUN]
     (out / "driver_command.json").write_text(json.dumps(command, indent=2) + "\n")
     monitor_stop = threading.Event()
 
@@ -131,7 +118,9 @@ def evaluate():
             telemetry.wait(timeout=10)
             monitor_stop.set()
             monitor.join(timeout=10)
-    Path("/out/modal-volume-receipt.json").write_text(json.dumps({
+    # Collect only this pointer. The experiment stays at its stable volume path.
+    receipt = Path(os.environ["RUNPLZ_OUT"]) / "modal-volume-receipt.json"
+    receipt.write_text(json.dumps({
         "status": "complete", "volume": VOLUME, "path": str(out)}, indent=2) + "\n")
 
 

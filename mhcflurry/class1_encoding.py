@@ -150,7 +150,7 @@ def peptide_sequences_to_network_input(
     """
     if not peptide_amino_acid_encoding_torch:
         _warn_legacy_peptide_vector_encoding(peptide_amino_acid_encoding_torch)
-    numeric_mod = sys.modules.get(__package__ + ".numeric_sequences")
+    numeric_mod = sys.modules.get((__package__ or "mhcflurry") + ".numeric_sequences")
     if numeric_mod is not None and isinstance(peptides, numeric_mod.NumericSequences):
         return peptides.aligned_tensor(peptide_encoding, device=device)
     encoder = EncodableSequences.create(peptides)

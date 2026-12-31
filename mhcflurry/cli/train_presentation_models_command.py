@@ -49,7 +49,7 @@ from ..workload_planning import (
 )
 from .parsers import make_train_presentation_models_parser
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 WORKER_CONTEXT = {}
 
@@ -72,8 +72,8 @@ def run(argv=sys.argv[1:]):
             return main(args)
         except Exception as e:
             print(e)
-            import ipdb  # pylint: disable=import-error
-            ipdb.set_trace()
+            import importlib
+            importlib.import_module("ipdb").set_trace()
             raise
     else:
         return main(args)

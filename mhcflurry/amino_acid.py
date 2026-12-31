@@ -382,7 +382,7 @@ PHYSICOCHEMICAL_PROPERTIES = pandas.concat(
     axis=1,
 ).astype("float32")
 assert numpy.isfinite(PHYSICOCHEMICAL_PROPERTIES.values).all()
-assert (PHYSICOCHEMICAL_PROPERTIES.loc["X"].values == 0.0).all()
+assert numpy.all(PHYSICOCHEMICAL_PROPERTIES.loc["X"].to_numpy() == 0.0)
 
 ENCODING_DATA_FRAMES = {
     "BLOSUM62": BLOSUM62_MATRIX,

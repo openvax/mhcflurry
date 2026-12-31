@@ -497,8 +497,7 @@ def _public_path_for_role(role, release_pin):
     if not candidates:
         return None
     release_env = "MHCFLURRY_DOWNLOADS_CURRENT_RELEASE"
-    missing = object()
-    previous_release = os.environ.get(release_env, missing)
+    previous_release = os.environ.get(release_env)
     try:
         if release_pin is not None:
             os.environ[release_env] = release_pin
@@ -515,7 +514,7 @@ def _public_path_for_role(role, release_pin):
         return None
     finally:
         if release_pin is not None:
-            if previous_release is missing:
+            if previous_release is None:
                 os.environ.pop(release_env, None)
             else:
                 os.environ[release_env] = previous_release
@@ -1095,7 +1094,7 @@ def _read_supported_alleles(predictor_dir):
         (name for name in df.columns if name != col), None)
     result = set()
     skipped = []
-    for _, row in df.iterrows():
+    for row in df.to_dict("records"):
         raw = row[col]
         sequence = str(row[sequence_col]) if sequence_col else ""
         normalized = normalize_allele_name(

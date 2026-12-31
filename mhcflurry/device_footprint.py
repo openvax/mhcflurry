@@ -124,6 +124,8 @@ def estimate_affinity_calibration_device_worker_gb(models_dir, prediction_rows):
         manifest = pandas.read_csv(join(models_dir, "manifest.csv"), usecols=["config_json"])
         total_width = 0
         for config, count in manifest.config_json.value_counts(dropna=False).items():
+            if not isinstance(config, str):
+                return None
             width = _peptide_stage_dim(json.loads(config)["hyperparameters"])
             if width is None:
                 return None

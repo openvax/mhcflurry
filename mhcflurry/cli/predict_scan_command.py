@@ -39,6 +39,7 @@ Output columns:
   presentation_percentile   Presentation percentile (0-100%; lower is tighter)
 """
 import collections
+import importlib
 import itertools
 import os
 import re
@@ -743,18 +744,39 @@ def run(argv=sys.argv[1:]):
                     result_df, alleles, args, explicit_thresholds, parser)
                 last_columns = list(result_df.columns)
                 if len(result_df) > 0:
-                    if args.out and output_handles is None:
-                        output_handles = pandas.io.common.get_handle(args.out, "w", compression="infer")
-                    target = output_handles.handle if args.out else sys.stdout
+                    if args.out:
+                        if output_handles is None:
+                            output_handles = importlib.import_module(
+                                "pandas.io.common"
+                            ).get_handle(args.out, "w", compression="infer")
+                        target = output_handles.handle
+                    else:
+                        target = sys.stdout
                     result_df.to_csv(
-                        target, header=not wrote_header, **csv_kwargs)
+                        target,
+                        header=not wrote_header,
+                        index=False,
+                        sep=args.output_delimiter,
+                        float_format=args.float_format,
+                    )
                     wrote_header = True
             if not wrote_header:
                 empty_df = pandas.DataFrame(columns=last_columns or [])
-                if args.out and output_handles is None:
-                    output_handles = pandas.io.common.get_handle(args.out, "w", compression="infer")
-                target = output_handles.handle if args.out else sys.stdout
-                empty_df.to_csv(target, header=True, **csv_kwargs)
+                if args.out:
+                    if output_handles is None:
+                        output_handles = importlib.import_module(
+                            "pandas.io.common"
+                        ).get_handle(args.out, "w", compression="infer")
+                    target = output_handles.handle
+                else:
+                    target = sys.stdout
+                empty_df.to_csv(
+                    target,
+                    header=True,
+                    index=False,
+                    sep=args.output_delimiter,
+                    float_format=args.float_format,
+                )
             if worker_pool is not None:
                 worker_pool.close()
                 worker_pool.join()

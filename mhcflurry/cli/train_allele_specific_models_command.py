@@ -56,7 +56,7 @@ from .parsers import (
     make_train_allele_specific_models_parser,
 )
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 
 # To avoid pickling large matrices to send to child processes when running in
@@ -438,10 +438,6 @@ def run(argv=sys.argv[1:]):
     print("Trained affinity predictor with %d networks in %0.2f min." % (
         len(predictor.neural_networks), training_time / 60.0))
     print("*" * 30)
-
-    if worker_pool:
-        worker_pool.close()
-        worker_pool.join()
 
     print("Predictor written to: %s" % args.out_models_dir)
 

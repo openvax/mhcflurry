@@ -75,6 +75,10 @@ only artifact copy.
 
 ## Brev selection, synchronization, and cleanup
 
+Install `runplz==5.0.0` in the environment that runs the Brev launcher.
+The release script checks the version in the interpreter selected by the
+`runplz` executable. The remote image uses the same version.
+
 `brev-provision` defaults to automatic inventory selection using the release
 workload requirements: 4 A100-class GPUs with at least 35 GB VRAM each, 32 CPUs,
 300 GB RAM, and 1 TB disk. No resource environment variables are required.

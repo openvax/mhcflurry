@@ -13,6 +13,7 @@
 """Prediction and training batch-size helpers."""
 
 import gc
+import importlib
 import logging
 import math
 import os
@@ -20,6 +21,7 @@ import subprocess
 import sys
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 
 from .memory_budget import (
     DEVICE_MIN_RESERVE_BYTES,
@@ -28,7 +30,9 @@ from .memory_budget import (
     usable_memory_bytes,
 )
 
-RESOURCE_PROBE_ACTIVE = ContextVar("resource_probe_active", default=None)
+RESOURCE_PROBE_ACTIVE: ContextVar[dict[str, Any] | None] = ContextVar(
+    "resource_probe_active", default=None
+)
 
 DEFAULT_PREDICT_BATCH_SIZE = "auto"
 AUTO_BATCH_MAX_ROWS = sys.maxsize
@@ -466,7 +470,7 @@ def free_device_memory_bytes(device):
         # "what's safe to claim right now" rather than the MPS
         # driver's peak permission.
         try:
-            import psutil
+            psutil = importlib.import_module("psutil")
             free = min(free, int(psutil.virtual_memory().available))
         except ImportError:
             try:

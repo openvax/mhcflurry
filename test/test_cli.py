@@ -1158,7 +1158,7 @@ def test_final_230_candidate_profile_freezes_decision_set(tmp_path):
 def test_release_workflow_sync_is_workflow_id_scoped():
     script = pathlib.Path(
         "scripts/release/retrain_evaluate_deploy.sh").read_text()
-    assert 'RUNPLZ_REQUIRED_VERSION="3.24.31"' in script
+    assert 'RUNPLZ_REQUIRED_VERSION="5.0.0"' in script
     assert "require_clean_runplz" in script
     assert "run_dir_matches_workflow || return 1" in script
     assert "remote_workflow_id" in script
@@ -1182,15 +1182,15 @@ def test_release_workflow_validates_selected_runplz_interpreter(tmp_path):
         / "site-packages"
     )
     package_dir = site_packages / "runplz"
-    distribution_dir = site_packages / "runplz-3.24.31.dist-info"
+    distribution_dir = site_packages / "runplz-5.0.0.dist-info"
     package_dir.mkdir(parents=True)
     distribution_dir.mkdir()
     (fake_checkout / ".git").mkdir()
     (package_dir / "__init__.py").write_text(
-        '__version__ = "3.24.31"\n'
+        '__version__ = "5.0.0"\n'
     )
     (distribution_dir / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: runplz\nVersion: 3.24.31\n"
+        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.0.0\n"
     )
 
     fake_bin = tmp_path / "bin"
@@ -2742,18 +2742,16 @@ def test_reassign_mass_spec_training_data_cli(tmp_path):
     assert result.measurement_value.tolist() == [100.0, 456.0]
 
 
-def test_remote_launcher_preserves_shared_minibatch_override(
-        monkeypatch, tmp_path):
-    """Family-specific minibatch env vars should only be set when provided."""
-    monkeypatch.setenv("RUNPLZ_MIN_DISK", "none")
-    monkeypatch.setenv("RUNPLZ_OUTPUT_VOLUME", "test-output-volume")
-    monkeypatch.delenv("RUNPLZ_TIMEOUT_SECONDS", raising=False)
+@pytest.fixture
+def fake_runplz(monkeypatch):
+    """Record launcher declarations without requiring the optional cloud SDK."""
     fake_runplz = types.ModuleType("runplz")
     fake_config = types.ModuleType("runplz.config")
 
-    pip_packages = []
-
     class FakeImage:
+        def __init__(self):
+            self.pip_packages = []
+
         @classmethod
         def from_registry(cls, *_args, **_kwargs):
             return cls()
@@ -2762,17 +2760,18 @@ def test_remote_launcher_preserves_shared_minibatch_override(
             return self
 
         def pip_install(self, *args, **_kwargs):
-            pip_packages.extend(args)
+            self.pip_packages.extend(args)
             return self
 
         def pip_install_local_dir(self, *_args, **_kwargs):
             return self
 
     class FakeApp:
-        def __init__(self, *_args, **_kwargs):
-            pass
+        def __init__(self, name, *, modal_config=None, brev_config=None):
+            self.modal_config = modal_config
 
-        def function(self, *_args, **_kwargs):
+        def function(self, **kwargs):
+            self.function_options = kwargs
             return lambda fn: fn
 
         def local_entrypoint(self, *_args, **_kwargs):
@@ -2780,10 +2779,43 @@ def test_remote_launcher_preserves_shared_minibatch_override(
 
     fake_runplz.App = FakeApp
     fake_runplz.Image = FakeImage
+    fake_runplz.ModalConfig = types.SimpleNamespace
     fake_config.BrevConfig = lambda **kwargs: kwargs
     monkeypatch.setitem(sys.modules, "runplz", fake_runplz)
     monkeypatch.setitem(sys.modules, "runplz.config", fake_config)
 
+
+@pytest.mark.parametrize("launcher,prefix", [
+    ("exact_public_processing", "EXACT_PUBLIC"),
+    ("saved_candidate_evaluation", "SAVED_EVAL"),
+    ("processing_kernel_sweep", "PROCESSING_KERNEL"),
+])
+def test_modal_launcher_resources(monkeypatch, fake_runplz, launcher, prefix):
+    monkeypatch.setenv(f"{prefix}_RUN_ID", "test-run")
+    monkeypatch.setenv(f"{prefix}_SOURCE_COMMIT", "a" * 40)
+    monkeypatch.setenv(f"{prefix}_SOURCE_SHA256", "b" * 64)
+    monkeypatch.setenv("SAVED_EVAL_CANDIDATE_RUN", "candidate")
+    path = pathlib.Path("scripts/training") / f"launch_{launcher}_modal.py"
+    original_run = subprocess.run
+    module = _load_script_module(path, path.stem)
+    assert subprocess.run is original_run
+    options = module.app.function_options
+    assert "runplz==5.0.0" in options["image"].pip_packages
+    assert options["min_gpus"] == 1
+    assert "num_gpus" not in options
+    assert options["volumes"]["/out"] == "mhcflurry-230-final-weights"
+    assert "RUNPLZ_OUT" not in options["env"]
+    if launcher != "processing_kernel_sweep":
+        assert module.app.modal_config.detach is True
+
+
+def test_remote_launcher_preserves_shared_minibatch_override(
+        monkeypatch, tmp_path, fake_runplz):
+    """Family-specific minibatch env vars should only be set when provided."""
+    monkeypatch.setenv("RUNPLZ_NUM_GPUS", "3")
+    monkeypatch.setenv("RUNPLZ_MIN_DISK", "none")
+    monkeypatch.setenv("RUNPLZ_OUTPUT_VOLUME", "test-output-volume")
+    monkeypatch.delenv("RUNPLZ_TIMEOUT_SECONDS", raising=False)
     path = os.path.join(
         os.path.dirname(os.path.dirname(__file__)),
         "scripts/training/launch_pan_allele_training_remote.py",
@@ -2792,7 +2824,10 @@ def test_remote_launcher_preserves_shared_minibatch_override(
     assert module.MIN_DISK is None
     assert module.OUTPUT_VOLUMES == {"/out": "test-output-volume"}
     assert module.FUNCTION_TIMEOUT_SECONDS == 86400
-    assert "runplz==4.4.2" in pip_packages
+    options = module.app.function_options
+    assert "runplz==5.0.0" in options["image"].pip_packages
+    assert options["min_gpus"] == 3
+    assert "num_gpus" not in options
     assert module.remote_training_env({})["TRAINING_MINIBATCH_SIZE"] == "128"
     env = module.remote_training_env({"TRAINING_MINIBATCH_SIZE": "2048"})
     assert env["TRAINING_MINIBATCH_SIZE"] == "2048"
@@ -3048,41 +3083,8 @@ def test_remote_launcher_preserves_shared_minibatch_override(
 
 
 def test_remote_launcher_rejects_dirty_or_mislabeled_release_source(
-        monkeypatch, tmp_path):
+        monkeypatch, tmp_path, fake_runplz):
     monkeypatch.setenv("RUNPLZ_MIN_DISK", "none")
-    fake_runplz = types.ModuleType("runplz")
-    fake_config = types.ModuleType("runplz.config")
-
-    class FakeImage:
-        @classmethod
-        def from_registry(cls, *_args, **_kwargs):
-            return cls()
-
-        def apt_install(self, *_args, **_kwargs):
-            return self
-
-        def pip_install(self, *_args, **_kwargs):
-            return self
-
-        def pip_install_local_dir(self, *_args, **_kwargs):
-            return self
-
-    class FakeApp:
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def function(self, *_args, **_kwargs):
-            return lambda fn: fn
-
-        def local_entrypoint(self, *_args, **_kwargs):
-            return lambda fn: fn
-
-    fake_runplz.App = FakeApp
-    fake_runplz.Image = FakeImage
-    fake_config.BrevConfig = lambda **kwargs: kwargs
-    monkeypatch.setitem(sys.modules, "runplz", fake_runplz)
-    monkeypatch.setitem(sys.modules, "runplz.config", fake_config)
-
     path = os.path.join(
         os.path.dirname(os.path.dirname(__file__)),
         "scripts/training/launch_pan_allele_training_remote.py",

@@ -17,7 +17,9 @@ import csv
 import json
 import logging
 import sys
-from functools import partial
+from collections.abc import MutableMapping
+from functools import cached_property, partial
+from pathlib import Path
 from os import makedirs, mkdir
 from os.path import abspath, commonpath, dirname, exists, join, realpath, relpath
 
@@ -31,7 +33,10 @@ from ..downloads import (
     get_default_class1_presentation_models_dir,
 )
 from ..encodable_sequences import EncodingError
-from ..percentile_calibration import load_percent_rank_transforms, save_percent_rank_transforms
+from ..percentile_calibration import (
+    decode_percent_rank_entry, percent_rank_source, read_percent_rank_entries,
+    save_percent_rank_transforms,
+)
 from ..pseudosequences import (
     LEGACY_ALLELE_SEQUENCES_FILENAME,
     pseudosequence_filename_candidates,
@@ -126,8 +131,8 @@ def save_predictor(predictor, models_dir, model_names_to_write=None, write_metad
     write_metadata : boolean, optional
         Whether to write optional metadata
     """
-    if model_names_to_write is None:
-        # Write all models
+    full_save = model_names_to_write is None
+    if full_save:
         model_names_to_write = list(predictor.manifest_df.model_name.values)
         write_model_artifacts = True
     else:
@@ -153,7 +158,7 @@ def save_predictor(predictor, models_dir, model_names_to_write=None, write_metad
             updated_network_config_jsons.append(
                 json.dumps(row.model.get_config()))
             weights_path = predictor.weights_path(models_dir, row.model_name)
-            save_weights(row.model.get_weights(), weights_path)
+            save_weights(row.model.weights_for_serialization(), weights_path)
             logging.info("Wrote: %s", weights_path)
 
             # A refit may discard one or both previously retained policies.
@@ -234,14 +239,12 @@ def save_predictor(predictor, models_dir, model_names_to_write=None, write_metad
 
     save_percent_rank_transforms(models_dir, predictor.allele_to_percent_rank_transform)
 
+    optimization_path = Path(models_dir) / "optimization_info.json"
     if write_model_artifacts and predictor.optimization_info:
-        # If the model being saved was optimized, we need to save that
-        # information since it can affect how predictions are performed
-        # (e.g. stitched-together ensembles output concatenated results,
-        # which then need to be averaged outside the model).
-        optimization_info_path = join(models_dir, "optimization_info.json")
-        with open(optimization_info_path, "w") as fd:
+        with optimization_path.open("w") as fd:
             json.dump(predictor.optimization_info, fd, indent=4)
+    elif full_save:
+        optimization_path.unlink(missing_ok=True)
     predictor.models_dir = abspath(models_dir)
 
 
@@ -258,18 +261,20 @@ def _load_allele_sequences(models_dir, build_alias_map=True):
     Returns ``(allele_to_sequence, allele_to_canonical)`` where
     ``allele_to_sequence`` is ``None`` when no pseudosequence file is present.
     """
-    allele_to_sequence = None
-    allele_to_canonical = {}
-    allele_sequences_filename = None
+    return _normalize_allele_sequences(_read_allele_sequences(models_dir), build_alias_map)
+
+
+def _read_allele_sequences(models_dir):
     candidates = pseudosequence_filename_candidates(models_dir)
-    if candidates:
-        allele_sequences_filename = candidates[0]
+    if not candidates:
+        return None
+    return pandas.read_csv(
+        join(models_dir, candidates[0]), index_col=0).iloc[:, 0].to_dict()
 
-    if allele_sequences_filename is not None:
-        allele_to_sequence = pandas.read_csv(
-            join(models_dir, allele_sequences_filename),
-            index_col=0).iloc[:, 0].to_dict()
 
+def _normalize_allele_sequences(allele_to_sequence, build_alias_map=True):
+    allele_to_canonical = {}
+    if allele_to_sequence is not None:
         # Re-normalize allele names. We first try without IMGT allele
         # aliases to preserve current nomenclature. If the parse fails
         # or the pseudosequence contains unknown (X) positions, we
@@ -295,9 +300,9 @@ def _load_allele_sequences(models_dir, build_alias_map=True):
                 # keys are also unusable because prediction inputs cannot be
                 # canonicalized to them.
                 if _is_non_predictor_pseudosequence(name):
-                    skipped_non_class1.append(name)
+                    skipped_non_class1.append(str(name))
                 else:
-                    skipped_unparseable.append(name)
+                    skipped_unparseable.append(str(name))
                 continue
             if normalized in renormalized and name != normalized:
                 existing = renormalized[normalized]
@@ -334,6 +339,108 @@ def _load_allele_sequences(models_dir, build_alias_map=True):
                     allele_to_canonical[aliased] = canonical_name
 
     return allele_to_sequence, allele_to_canonical
+
+
+class PanAlleleTable:
+    """A pan-only manifest needs no allele lookups until prediction."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.verified = {}
+
+    def exact_key(self, name):
+        # An exact, complete canonical row always wins the collision rules
+        # above. Anything else (including X, aliases and misses) needs the
+        # original whole-table normalization and reverse lookup.
+        if not isinstance(name, str):
+            return False
+        if name in self.verified:
+            return True
+        sequence = self.raw.get(name)
+        if (sequence is not None and "X" not in sequence and
+                normalize_allele_name(
+                    name, raise_on_error=False, use_allele_aliases=False) == name):
+            self.verified[name] = sequence
+            return True
+        return False
+
+    @cached_property
+    def normalized(self):
+        return _normalize_allele_sequences(self.raw)
+
+
+class AffinityPercentRanks(MutableMapping):
+    """Lazily decode affinity ranks, retaining the mutable mapping API."""
+
+    def __init__(self, source, table, aliases):
+        self.source = source
+        self.table = table
+        self.aliases = aliases
+        self.decoded = {}
+        self._canonical = False
+
+    @cached_property
+    def entries(self):
+        entries = read_percent_rank_entries(self.source)
+        self.source = None
+        return entries
+
+    def _ensure_keys(self):
+        if self._canonical:
+            return
+        aliases = self.table.normalized[1] if self.table is not None else self.aliases
+        canonical = {}
+        for name, entry in self.entries.items():
+            normalized = normalize_allele_name(name, raise_on_error=False) or name
+            key = aliases.get(normalized, normalized)
+            if key not in canonical or name == key:
+                canonical[key] = entry
+        self.entries = canonical
+        self.table = None
+        self.aliases = {}
+        self._canonical = True
+
+    def __bool__(self):
+        return bool(self.entries)
+
+    def __len__(self):
+        self._ensure_keys()
+        return len(self.entries)
+
+    def __iter__(self):
+        self._ensure_keys()
+        return iter(self.entries)
+
+    def __contains__(self, key):
+        if not self._canonical and key not in self.decoded:
+            # A canonical calibration wins over any aliased spelling. A
+            # verified sequence key cannot be a reverse alias.
+            if not (key in self.entries and self.table is not None
+                    and self.table.exact_key(key)
+                    and normalize_allele_name(key, raise_on_error=False) == key):
+                self._ensure_keys()
+        return key in self.entries
+
+    def __getitem__(self, key):
+        if key not in self.decoded:
+            if key not in self:
+                raise KeyError(key)
+            self.decoded[key] = decode_percent_rank_entry(self.entries[key])
+            self.entries[key] = None
+        return self.decoded[key]
+
+    def __setitem__(self, key, value):
+        self._ensure_keys()
+        self.entries[key] = None
+        self.decoded[key] = value
+
+    def __delitem__(self, key):
+        self._ensure_keys()
+        del self.entries[key]
+        self.decoded.pop(key, None)
+
+    def copy(self):
+        return dict(self)
 
 
 def _read_manifest_rows(manifest_path):
@@ -454,8 +561,14 @@ def load_predictor(
     manifest_path = join(models_dir, "manifest.csv")
     manifest_df = pandas.read_csv(manifest_path, nrows=max_models)
 
-    # ----- Load pseudosequences first so we can canonicalize -----
-    allele_to_sequence, allele_to_canonical = _load_allele_sequences(models_dir)
+    # Mixed manifests need the full reverse map to index their models.
+    raw = _read_allele_sequences(models_dir)
+    table = None
+    if raw and len(manifest_df) and (manifest_df.allele == "pan-class1").all():
+        table = PanAlleleTable(raw)
+        allele_to_sequence, allele_to_canonical = table, {}
+    else:
+        allele_to_sequence, allele_to_canonical = _normalize_allele_sequences(raw)
 
     def to_canonical(raw_name):
         """Normalize a raw allele name to its canonical pseudosequence key."""
@@ -466,10 +579,10 @@ def load_predictor(
     allele_to_allele_specific_models = collections.defaultdict(list)
     class1_pan_allele_models = []
     all_models = []
-    for (_, row) in manifest_df.iterrows():
+    for row in manifest_df.to_dict("records"):
         weights_filename = predictor_class.weights_path(
-            models_dir, row.model_name)
-        config = json.loads(row.config_json)
+            models_dir, row["model_name"])
+        config = json.loads(row["config_json"])
 
         model = Class1NeuralNetwork.from_config(
             config,
@@ -491,35 +604,29 @@ def load_predictor(
             if not exists(checkpoint_path):
                 raise IOError(
                     "Missing retained %s checkpoint for %s: %s" % (
-                        policy, row.model_name, checkpoint_path))
+                        policy, row["model_name"], checkpoint_path))
             model.set_checkpoint_weights_loader(
                 policy,
                 partial(load_weights, checkpoint_path),
                 weight_path=checkpoint_path,
             )
-        if row.allele == "pan-class1":
+        if row["allele"] == "pan-class1":
             class1_pan_allele_models.append(model)
         else:
             allele_to_allele_specific_models[
-                to_canonical(row.allele)].append(model)
+                to_canonical(row["allele"])].append(model)
         all_models.append(model)
 
     manifest_df["model"] = all_models
 
-    # ----- Load percent ranks -----
-    allele_to_percent_rank_transform = {}
-    for allele, transform in load_percent_rank_transforms(models_dir).items():
-        canonical = to_canonical(allele)
-        if canonical in allele_to_percent_rank_transform and allele != canonical:
-            continue
-        allele_to_percent_rank_transform[canonical] = transform
+    source = percent_rank_source(models_dir)
+    ranks = AffinityPercentRanks(source, table, allele_to_canonical) if source else {}
 
     logging.info(
-        "Loaded %d class1 pan allele predictors, %d allele sequences, "
-        "%d percent rank distributions, and %d allele specific models: %s",
+        "Loaded %d class1 pan allele predictors, %d pseudosequence rows "
+        "and %d allele specific models: %s",
         len(class1_pan_allele_models),
-        len(allele_to_sequence) if allele_to_sequence else 0,
-        len(allele_to_percent_rank_transform),
+        len(raw or {}),
         sum(len(v) for v in allele_to_allele_specific_models.values()),
         ", ".join(
             "%s (%d)" % (allele, len(v))
@@ -550,14 +657,14 @@ def load_predictor(
         class1_pan_allele_models=class1_pan_allele_models,
         allele_to_sequence=allele_to_sequence,
         manifest_df=manifest_df,
-        allele_to_percent_rank_transform=allele_to_percent_rank_transform,
+        allele_to_percent_rank_transform=ranks,
         provenance_string=provenance_string,
         optimization_info=optimization_info,
         models_dir=abspath(models_dir),
     )
-    if allele_to_sequence is not None:
+    if table is None:
         result.allele_to_canonical = allele_to_canonical
-    if optimization_level >= 1:
+    if optimization_level is not None and optimization_level >= 1:
         optimized = result.optimize()
         logging.info(
             "Model optimization %s",

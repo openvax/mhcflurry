@@ -61,12 +61,21 @@ comparison PDFs. Snapshot the output with `mhcflurry train snapshot-experiment`
 and append the final comparison PDFs with `mhcflurry eval collate-figures`.
 Results and gates belong in the experiment directory, not solely in chat.
 
-The runplz entry point is
-`scripts/training/launch_exact_public_processing_modal.py`. Set
-`EXACT_PUBLIC_RUN_ID`, `EXACT_PUBLIC_SOURCE_COMMIT`, and
-`EXACT_PUBLIC_SOURCE_SHA256`; upload the corresponding clean source archive to
-`mhcflurry-230-final-weights:/inputs/<run-id>/source.tar.gz`; then run
-`runplz modal scripts/training/launch_exact_public_processing_modal.py` from
-its clean extraction. The launcher records exact source identity, package
-versions and GPU telemetry. Collect only the experiment subtree; create
-the destination parent before `modal volume get` of a directory.
+Set `EXACT_PUBLIC_RUN_ID`, `EXACT_PUBLIC_SOURCE_COMMIT`, and
+`EXACT_PUBLIC_SOURCE_SHA256`. Upload the corresponding clean source archive to
+`mhcflurry-230-final-weights:/inputs/<run-id>/source.tar.gz`. From its clean
+extraction, use runplz 5.0.0 with a fresh local directory for each submission.
+
+```shell
+runplz modal --detach scripts/training/launch_exact_public_processing_modal.py \
+  --outputs-dir /path/to/local/replay
+runplz status --outputs-dir /path/to/local/replay
+runplz collect --outputs-dir /path/to/local/replay
+```
+
+Use the `modal app logs` command printed by `runplz status` for live logs.
+After success, `runplz collect` retrieves `modal-volume-receipt.json`. The
+launcher mounts the volume at `/out` and records source identity, package
+versions and GPU telemetry under `/out/runs/$EXACT_PUBLIC_RUN_ID`. Create the
+local destination parent before using `modal volume get` to download just
+`/runs/$EXACT_PUBLIC_RUN_ID` from the volume.

@@ -32,6 +32,7 @@ the 5 MHCflurry disambiguation positions (``16, 19, 21, 47, 91``).
 """
 from __future__ import annotations
 
+import importlib
 import logging
 import re
 from typing import Iterable, Mapping, Sequence
@@ -104,7 +105,7 @@ _DEFAULT_GAP_EXTEND = -1
 def _get_mhcseqs_imgt_aligner():
     """Return ``mhcseqs.align_domain_to_imgt`` when mhcseqs >= 2.9.0 is installed."""
     try:
-        import mhcseqs
+        mhcseqs = importlib.import_module("mhcseqs")
     except ImportError:
         return None
     return getattr(mhcseqs, "align_domain_to_imgt", None)
@@ -444,7 +445,7 @@ def extract_class1_pseudosequence_from_grooves(
 def _import_mhcseqs():
     """Import ``mhcseqs`` lazily with an actionable error if unavailable."""
     try:
-        import mhcseqs
+        mhcseqs = importlib.import_module("mhcseqs")
     except ImportError as exc:
         raise ImportError(
             "mhcseqs is required to decompose full MHC protein sequences or "

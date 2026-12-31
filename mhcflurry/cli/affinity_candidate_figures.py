@@ -350,7 +350,8 @@ def build_candidate_figure_inputs(
             public_prediction_max_abs_diff = max(
                 public_prediction_max_abs_diff, max_abs_diff)
             if not numpy.allclose(
-                    comparison_public_scores, public_scores,
+                    numpy.asarray(comparison_public_scores, dtype=float),
+                    numpy.asarray(public_scores, dtype=float),
                     rtol=0.0, atol=1e-7, equal_nan=True):
                 raise ValueError(
                     "Pinned public predictions changed across comparisons: %s" %

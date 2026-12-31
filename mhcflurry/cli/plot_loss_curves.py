@@ -125,7 +125,7 @@ def _load_manifest_curves(manifest_path):
     """
     df = pandas.read_csv(manifest_path)
     rows = []
-    for _, r in df.iterrows():
+    for r in df.itertuples(index=False):
         cfg = _parse_config_json(r.config_json)
         hp = cfg.get("hyperparameters", cfg)
         fit_info = cfg.get("fit_info") or []

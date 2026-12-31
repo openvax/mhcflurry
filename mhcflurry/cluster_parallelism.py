@@ -15,6 +15,7 @@ Simple, relatively naive parallel map implementation for HPC clusters.
 
 Used for training MHCflurry models.
 """
+import importlib
 import sys
 import os
 import time
@@ -24,6 +25,7 @@ import subprocess
 import shutil
 import uuid
 from shlex import quote
+from typing import Any
 
 from .cli_args import add_cluster_parallelism_args  # noqa: F401
 from .parallelism import (
@@ -183,8 +185,7 @@ def cluster_results(
     """
 
     if input_serialization_method == "dill":
-        import dill
-        input_serialization_module = dill
+        input_serialization_module = importlib.import_module("dill")
     else:
         assert input_serialization_method == "pickle"
         input_serialization_module = pickle
@@ -204,7 +205,7 @@ def cluster_results(
             fd,
             protocol=input_serialization_module.HIGHEST_PROTOCOL)
     print("Wrote:", constant_payload_path)
-    if clear_constant_data:
+    if clear_constant_data and constant_data is not None:
         constant_data.clear()
         print("Cleared constant data to free up memory.")
 
@@ -214,7 +215,7 @@ def cluster_results(
     else:
         script_prefix = "#!/bin/bash"
 
-    result_items = []
+    result_items: list[dict[str, Any]] = []
 
     for (i, item) in enumerate(work_items):
         item_workdir = os.path.join(
@@ -287,8 +288,9 @@ def cluster_results(
                     if os.path.exists(d['finished_path']):
                         result_item = d
                         break
-                    if additional_complete_file and os.path.exists(
-                            additional_complete_file_path):
+                    if (additional_complete_file and
+                            additional_complete_file_path is not None and
+                            os.path.exists(additional_complete_file_path)):
                         result_item = d
                         print("Exists", additional_complete_file_path)
                         break
@@ -331,8 +333,9 @@ def cluster_results(
                     os.makedirs(attempt_dir, exist_ok=True)
                     if os.path.exists(complete_dir):
                         shutil.move(complete_dir, attempt_dir)  # directory
-                    if additional_complete_file and os.path.exists(
-                            additional_complete_file_path):
+                    if (additional_complete_file and
+                            additional_complete_file_path is not None and
+                            os.path.exists(additional_complete_file_path)):
                         shutil.move(additional_complete_file_path, attempt_dir)
                     if os.path.exists(error_path):
                         shutil.move(error_path, attempt_dir)
@@ -412,8 +415,7 @@ def worker_entry_point(argv=None):
     args = parser.parse_args(argv)
 
     if args.input_serialization_method == "dill":
-        import dill
-        input_serialization_module = dill
+        input_serialization_module = importlib.import_module("dill")
     else:
         assert args.input_serialization_method == "pickle"
         input_serialization_module = pickle

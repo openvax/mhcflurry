@@ -131,6 +131,7 @@ def capability_rows(predictor, alleles, lengths):
         supported = key in affinity.supported_alleles
         key = key if supported else None
         parsed = mhcgnomes.parse(canonical, raise_on_error=False) if canonical else None
+        parsed_species = getattr(parsed, "species", None) if parsed else None
         sequence = (affinity.allele_to_sequence or {}).get(key)
         calibrated_key = affinity.percent_rank_calibrated_allele(key) if key else None
         for length in lengths:
@@ -140,7 +141,7 @@ def capability_rows(predictor, alleles, lengths):
                                 and "without_flanks" in predictor.weights_dataframe.index)
             rows.append({
                 "requested_allele": raw, "canonical_allele": canonical,
-                "model_allele": key, "mhc_species": parsed.species.name if parsed else None,
+                "model_allele": key, "mhc_species": parsed_species.name if parsed_species is not None else None,
                 "length": length, "context": "without_flanks",
                 "model_input_sequence_sha256": hashlib.sha256(sequence.encode()).hexdigest() if sequence else None,
                 "model_input_sequence_length": len(sequence) if sequence else None,

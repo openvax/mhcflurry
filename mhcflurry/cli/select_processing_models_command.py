@@ -53,7 +53,7 @@ from ..workload_planning import (
 from ..cluster_parallelism import cluster_results_from_args
 from .parsers import make_select_processing_models_parser
 
-tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
+tqdm.tqdm.monitor_interval = 0  # see https://github.com/tqdm/tqdm/issues/481
 
 
 # To avoid pickling large matrices to send to child processes when running in
@@ -319,7 +319,8 @@ def model_select(
             if not selected:
                 # First iteration. Store individual model scores.
                 individual_model_scores[i] = auc_score
-        if len(selected) < min_models or best_model_score > selected_score:
+        if best_model is not None and (
+                len(selected) < min_models or best_model_score > selected_score):
             selected_score = best_model_score
             remaining_models.remove(best_model)
             selected.append(best_model)

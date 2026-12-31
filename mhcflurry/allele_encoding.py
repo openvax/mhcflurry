@@ -69,9 +69,9 @@ class AlleleEncoding(object):
                 unpadded.str.len().max(), fillchar="X")
         else:
             assert allele_to_sequence is None
-            self.allele_to_index = borrow_from.allele_to_index
-            self.sequences = borrow_from.sequences
-            self.allele_to_sequence = borrow_from.allele_to_sequence
+            self.allele_to_index = self.borrow_from.allele_to_index
+            self.sequences = self.borrow_from.sequences
+            self.allele_to_sequence = self.borrow_from.allele_to_sequence
 
         if alleles is not None:
             assert all(
@@ -100,6 +100,8 @@ class AlleleEncoding(object):
         -------
         AlleleEncoding
         """
+        assert self.alleles is not None
+        assert self.allele_to_sequence is not None
         return AlleleEncoding(
             alleles=self.alleles,
             allele_to_sequence=dict(

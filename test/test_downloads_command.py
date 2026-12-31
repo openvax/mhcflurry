@@ -567,3 +567,15 @@ def test_install_download_forwards_default_timeout_and_retries(tmp_path, monkeyp
 
 
 
+
+
+def test_fetch_rejects_keep_but_prune_preserves_release_selection(capsys):
+    from mhcflurry.cli.downloads_command import parser
+
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["fetch", "--keep"])
+    assert exc.value.code == 2
+    assert "--keep" in capsys.readouterr().err
+    prune = parser.parse_args(["prune", "--keep-release", "2.2.0", "--keep-release", "2.3.0"])
+    assert prune.keep_release == ["2.2.0", "2.3.0"]
+    assert not prune.yes

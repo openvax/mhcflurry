@@ -873,6 +873,7 @@ def plan_local_parallelism(
             per_worker_gb=memory_plan["device_worker_gb"],
         ))
     else:
+        assert mwpg_raw is not None
         max_workers_per_gpu = int(mwpg_raw)
         cli_overrides.append("max_workers_per_gpu")
 

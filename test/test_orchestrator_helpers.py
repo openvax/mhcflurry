@@ -672,3 +672,14 @@ def test_data_size_growth_does_not_change_dataloader_count():
     chosen = auto_dataloader_num_workers(**big_box)
     assert chosen == 4
     # Heuristic doesn't accept train_rows — explicit by design, not omission.
+
+
+def test_invalid_dataloader_cap(monkeypatch):
+    import pytest
+    from mhcflurry.parallelism import auto_dataloader_num_workers
+
+    with pytest.raises(ValueError, match="hard_cap"):
+        auto_dataloader_num_workers(1, vcpus=64, hard_cap=-1)
+    monkeypatch.setenv("MHCFLURRY_AUTO_DATALOADER_HARD_CAP", "-1")
+    with pytest.raises(ValueError, match="MHCFLURRY_AUTO_DATALOADER_HARD_CAP"):
+        auto_dataloader_num_workers(1, vcpus=64)

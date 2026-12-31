@@ -221,8 +221,9 @@ def _sample_numeric_positions(accessions, sequences, lengths, flank_length,
         chunk = positions[offset:offset + 65536]
         segment_indices = numpy.searchsorted(ends, chunk, side="right")
         for index, segment_index in zip(chunk, segment_indices):
-            accession, sequence, length, starts = segments[segment_index]
-            base = int(ends[segment_index - 1]) if segment_index else 0
+            seg_idx = int(segment_index)
+            accession, sequence, length, starts = segments[seg_idx]
+            base = int(ends[seg_idx - 1]) if seg_idx else 0
             start = int(starts[index - base])
             peptide = sequence[start:start + length]
             if peptide in excluded:

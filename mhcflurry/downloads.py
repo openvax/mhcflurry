@@ -62,6 +62,7 @@ def get_downloads_dir(release=None):
     """
     if _DOWNLOADS_DIR is None:
         configure()
+    assert _DOWNLOADS_DIR is not None
     if release is None or _CURRENT_RELEASE is None:
         return _DOWNLOADS_DIR
     return join(dirname(_DOWNLOADS_DIR), release)

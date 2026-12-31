@@ -120,7 +120,7 @@ def _load_scores(specs):
         usecols = list(IDENTITY_COLUMNS) + score_columns
         frame = pandas.read_csv(path, usecols=usecols)
         current_hash = _cohort_hash(frame)
-        if cohort is None:
+        if cohort is None or cohort_hash is None:
             cohort = frame.loc[:, IDENTITY_COLUMNS].copy()
             cohort_hash = current_hash
         elif (
@@ -267,7 +267,7 @@ def _attach_affinity(cohort, data_dir=None, cached_affinity=None):
             "Cached affinity rows do not exactly match the ordered prediction "
             "cohort")
     values = pandas.to_numeric(affinity[AFFINITY_COLUMN], errors="coerce")
-    if not numpy.isfinite(values).all() or (values <= 0).any():
+    if not numpy.isfinite(values.to_numpy()).all() or (values <= 0).any():
         raise ValueError("Cached affinity must be finite and positive")
     result = cohort.copy()
     result["protein_accession"] = affinity.protein_accession.to_numpy()
