@@ -29,6 +29,8 @@ if sys.platform.startswith("linux"):
 from .version import __version__
 
 _PUBLIC_CLASSES = {
+    "keras_glorot_normal_": "initializers",
+    "keras_he_normal_": "initializers",
     "Class1AffinityPredictor": "class1_affinity_predictor",
     "Class1NeuralNetwork": "class1_neural_network",
     "Class1ProcessingPredictor": "class1_processing_predictor",
@@ -53,6 +55,8 @@ def __dir__():
 
 __all__ = [
     "__version__",
+    "keras_glorot_normal_",
+    "keras_he_normal_",
     "Class1AffinityPredictor",
     "Class1NeuralNetwork",
     "Class1ProcessingPredictor",

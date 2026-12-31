@@ -101,17 +101,16 @@ def calculate_fans(tensor, fan_in=None, fan_out=None):
     Keras) should pass explicit fan values.
     """
     if fan_in is None or fan_out is None:
-        calculated_in, calculated_out = (
-            nn.init._calculate_fan_in_and_fan_out(tensor)
-        )
+        if tensor.ndim < 2:
+            raise ValueError("Fan calculation needs at least two dimensions")
+        field_size = math.prod(tensor.shape[2:])
         if fan_in is None:
-            fan_in = calculated_in
+            fan_in = tensor.shape[1] * field_size
         if fan_out is None:
-            fan_out = calculated_out
+            fan_out = tensor.shape[0] * field_size
     if fan_in <= 0 or fan_out <= 0:
         raise ValueError(
-            "fan_in and fan_out must be positive, got (%r, %r)"
-            % (fan_in, fan_out)
+            "fan_in and fan_out must be positive, got (%r, %r)" % (fan_in, fan_out)
         )
     return fan_in, fan_out
 
@@ -139,6 +138,8 @@ def variance_scaling_stddev(scale, mode, fan_in, fan_out):
         standard deviation truncated to +/-2 standard deviations gives
         variance ``scale / fan``.
     """
+    if scale <= 0 or fan_in <= 0 or fan_out <= 0:
+        raise ValueError("Scale and fan values must be positive")
     if mode == "fan_in":
         fan = fan_in
     elif mode == "fan_out":
@@ -150,7 +151,7 @@ def variance_scaling_stddev(scale, mode, fan_in, fan_out):
     return math.sqrt(scale / fan) / TRUNCATED_NORMAL_STD_CORRECTION
 
 
-def truncated_normal_(tensor, mean=0.0, std=1.0, generator=None):
+def truncated_normal_(tensor, mean=0.0, std=1.0):
     """
     Fill ``tensor`` with Keras-style truncated normal samples.
 
@@ -166,25 +167,24 @@ def truncated_normal_(tensor, mean=0.0, std=1.0, generator=None):
         Mean of the distribution.
     std : float
         Standard deviation of the untruncated distribution.
-    generator : torch.Generator, optional
-        Random number generator for deterministic seeding.
 
     Returns
     -------
     torch.Tensor
         ``tensor``, filled in place.
     """
+    if std <= 0:
+        raise ValueError("Standard deviation must be positive")
     return nn.init.trunc_normal_(
         tensor,
         mean=mean,
         std=std,
         a=mean - 2.0 * std,
         b=mean + 2.0 * std,
-        generator=generator,
     )
 
 
-def glorot_uniform_(tensor, fan_in=None, fan_out=None, generator=None):
+def glorot_uniform_(tensor, fan_in=None, fan_out=None):
     """
     Fill ``tensor`` with Glorot (Xavier) uniform samples.
 
@@ -202,8 +202,6 @@ def glorot_uniform_(tensor, fan_in=None, fan_out=None, generator=None):
         Explicit fan-in (see :func:`calculate_fans`).
     fan_out : int, optional
         Explicit fan-out (see :func:`calculate_fans`).
-    generator : torch.Generator, optional
-        Random number generator for deterministic seeding.
 
     Returns
     -------
@@ -212,12 +210,10 @@ def glorot_uniform_(tensor, fan_in=None, fan_out=None, generator=None):
     """
     fan_in, fan_out = calculate_fans(tensor, fan_in=fan_in, fan_out=fan_out)
     limit = math.sqrt(6.0 / (fan_in + fan_out))
-    if generator is None:
-        return nn.init.uniform_(tensor, -limit, limit)
-    return nn.init.uniform_(tensor, -limit, limit, generator=generator)
+    return nn.init.uniform_(tensor, -limit, limit)
 
 
-def keras_glorot_normal_(tensor, fan_in=None, fan_out=None, generator=None):
+def keras_glorot_normal_(tensor, fan_in=None, fan_out=None):
     """
     Fill ``tensor`` with Keras ``GlorotNormal`` samples.
 
@@ -233,8 +229,6 @@ def keras_glorot_normal_(tensor, fan_in=None, fan_out=None, generator=None):
         Explicit fan-in (see :func:`calculate_fans`).
     fan_out : int, optional
         Explicit fan-out (see :func:`calculate_fans`).
-    generator : torch.Generator, optional
-        Random number generator for deterministic seeding.
 
     Returns
     -------
@@ -243,10 +237,10 @@ def keras_glorot_normal_(tensor, fan_in=None, fan_out=None, generator=None):
     """
     fan_in, fan_out = calculate_fans(tensor, fan_in=fan_in, fan_out=fan_out)
     std = variance_scaling_stddev(1.0, "fan_avg", fan_in, fan_out)
-    return truncated_normal_(tensor, mean=0.0, std=std, generator=generator)
+    return truncated_normal_(tensor, mean=0.0, std=std)
 
 
-def keras_he_normal_(tensor, fan_in=None, fan_out=None, generator=None):
+def keras_he_normal_(tensor, fan_in=None, fan_out=None):
     """
     Fill ``tensor`` with Keras ``HeNormal`` samples.
 
@@ -261,8 +255,6 @@ def keras_he_normal_(tensor, fan_in=None, fan_out=None, generator=None):
         Explicit fan-in (see :func:`calculate_fans`).
     fan_out : int, optional
         Explicit fan-out (see :func:`calculate_fans`).
-    generator : torch.Generator, optional
-        Random number generator for deterministic seeding.
 
     Returns
     -------
@@ -271,54 +263,47 @@ def keras_he_normal_(tensor, fan_in=None, fan_out=None, generator=None):
     """
     fan_in, fan_out = calculate_fans(tensor, fan_in=fan_in, fan_out=fan_out)
     std = variance_scaling_stddev(2.0, "fan_in", fan_in, fan_out)
-    return truncated_normal_(tensor, mean=0.0, std=std, generator=generator)
+    return truncated_normal_(tensor, mean=0.0, std=std)
 
 
-def apply_initializer(weight, init, fan_in=None, fan_out=None, generator=None):
+def apply_initializer(weight, init, fan_in=None, fan_out=None):
     """
-    Initialize ``weight`` with the named initializer.
+    Initialize a dense weight or a locally connected kernel in place.
 
     Parameters
     ----------
     weight : torch.Tensor
-        Weight tensor to fill in place.
+        Destination tensor. Use torch.manual_seed before constructing the model
+        to repeat a draw with the same device and PyTorch version.
     init : str
-        One of :data:`SUPPORTED_INITIALIZERS`. ``glorot_normal`` and
-        ``he_normal`` use the Keras-compatible truncated-normal
-        helpers; ``glorot_normal_pytorch`` and ``he_normal_pytorch``
-        use the native PyTorch untruncated normal initializers.
-    fan_in : int, optional
-        Explicit fan-in (see :func:`calculate_fans`).
-    fan_out : int, optional
-        Explicit fan-out (see :func:`calculate_fans`).
-    generator : torch.Generator, optional
-        Random number generator for deterministic seeding. The native
-        PyTorch orthogonal initializer does not accept a generator in
-        older PyTorch versions; it is only passed through when given
-        and supported by the branch.
+        A name from SUPPORTED_INITIALIZERS. The two names ending in
+        _pytorch reproduce the previous untruncated dense initializers.
+    fan_in, fan_out : int, optional
+        Explicit Keras fan values for locally connected kernels.
 
     Returns
     -------
     torch.Tensor
-        ``weight``, filled in place.
+        The initialized weight.
     """
-    if init == "glorot_uniform":
-        return glorot_uniform_(
-            weight, fan_in=fan_in, fan_out=fan_out, generator=generator)
     if init == "glorot_normal":
-        return keras_glorot_normal_(
-            weight, fan_in=fan_in, fan_out=fan_out, generator=generator)
-    if init == "glorot_normal_pytorch":
-        return nn.init.xavier_normal_(weight, generator=generator)
-    if init == "he_uniform":
-        return nn.init.kaiming_uniform_(weight, generator=generator)
+        return keras_glorot_normal_(weight, fan_in, fan_out)
     if init == "he_normal":
-        return keras_he_normal_(
-            weight, fan_in=fan_in, fan_out=fan_out, generator=generator)
+        return keras_he_normal_(weight, fan_in, fan_out)
+    if fan_in is not None or fan_out is not None:
+        if init == "glorot_uniform":
+            return glorot_uniform_(weight, fan_in, fan_out)
+        raise ValueError("Unsupported initializer for explicit fan values: %r" % init)
+    if init == "glorot_uniform":
+        return nn.init.xavier_uniform_(weight)
+    if init == "glorot_normal_pytorch":
+        return nn.init.xavier_normal_(weight)
+    if init == "he_uniform":
+        return nn.init.kaiming_uniform_(weight)
     if init == "he_normal_pytorch":
-        return nn.init.kaiming_normal_(weight, generator=generator)
+        return nn.init.kaiming_normal_(weight)
     if init == "orthogonal":
-        return nn.init.orthogonal_(weight, generator=generator)
+        return nn.init.orthogonal_(weight)
     raise ValueError(
         "Unsupported initializer: %r. Supported initializers are: %s"
         % (init, ", ".join(SUPPORTED_INITIALIZERS))

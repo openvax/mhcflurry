@@ -181,7 +181,10 @@ class Class1NeuralNetworkModel(nn.Module):
                 out_channels=filters,
                 input_length=input_length,
                 kernel_size=kernel_size,
-                activation=lc_activation
+                activation=lc_activation,
+                # Earlier releases always used Glorot uniform locally. Keep
+                # that draw (and the following RNG state) for legacy modes.
+                init=init if init in ("glorot_normal", "he_normal") else "glorot_uniform",
             )
             self.lc_layers.append(lc_layer)
             in_channels = filters
@@ -358,13 +361,6 @@ class Class1NeuralNetworkModel(nn.Module):
                 apply_initializer(module.weight, init)
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
-            elif isinstance(module, LocallyConnected1D):
-                # LocallyConnected1D storage is transposed relative to
-                # Keras, so pass its Keras fan values explicitly.
-                apply_initializer(
-                    module.weight, init,
-                    fan_in=module.fan_in, fan_out=module.fan_out)
-                nn.init.zeros_(module.bias)
 
     def _embed_peptide_indices(self, peptide):
         if peptide.dim() != 2:
