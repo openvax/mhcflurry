@@ -33,6 +33,7 @@ from .hyperparameters import HyperparameterDefaults
 from .encodable_sequences import EncodableSequences, EncodingError
 from .regression_target import to_ic50
 from .common import get_pytorch_device
+from .initializers import apply_initializer
 from .pytorch_layers import KerasBatchNorm1d, LocallyConnected1D, get_activation
 from .pytorch_losses import get_pytorch_loss
 from .keras_optimizers import create_optimizer
@@ -180,7 +181,10 @@ class Class1NeuralNetworkModel(nn.Module):
                 out_channels=filters,
                 input_length=input_length,
                 kernel_size=kernel_size,
-                activation=lc_activation
+                activation=lc_activation,
+                # Earlier releases always used Glorot uniform locally. Keep
+                # that draw (and the following RNG state) for legacy modes.
+                init=init if init in ("glorot_normal", "he_normal") else "glorot_uniform",
             )
             self.lc_layers.append(lc_layer)
             in_channels = filters
@@ -341,19 +345,20 @@ class Class1NeuralNetworkModel(nn.Module):
         return output
 
     def _initialize_weights(self, init):
-        """Initialize layer weights."""
+        """
+        Initialize layer weights.
+
+        ``glorot_normal`` and ``he_normal`` use the Keras-compatible
+        variance-corrected truncated-normal initializers in
+        ``mhcflurry.initializers``; the ``_pytorch`` variants keep the
+        native PyTorch untruncated normal initializers available as an
+        explicit choice recorded in the ``init`` hyperparameter. This
+        only runs at construction, before trained weights are loaded,
+        so loaded historical models are unaffected.
+        """
         for module in self.modules():
             if isinstance(module, nn.Linear):
-                if init == "glorot_uniform":
-                    nn.init.xavier_uniform_(module.weight)
-                elif init == "glorot_normal":
-                    nn.init.xavier_normal_(module.weight)
-                elif init == "he_uniform":
-                    nn.init.kaiming_uniform_(module.weight)
-                elif init == "he_normal":
-                    nn.init.kaiming_normal_(module.weight)
-                elif init == "orthogonal":
-                    nn.init.orthogonal_(module.weight)
+                apply_initializer(module.weight, init)
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
 
