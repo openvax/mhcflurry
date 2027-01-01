@@ -138,7 +138,7 @@ Provisioning safety & discovery:
   Live runs on provisioned cloud backends (`brev-provision`, `gcp`, `aws`,
   `modal`) require explicit opt-in via `--confirm-provision` (or
   `MHCFLURRY_CONFIRM_PROVISION=1`) so multi-GPU cloud spend is never accidental.
-  Install cloud support with `pip install 'mhcflurry[cloud]'` (runplz>=5.32.0,<6).
+  Install cloud support with `pip install 'mhcflurry[cloud]'` (runplz>=5.35.1,<6).
 
 Remote output & detached runs:
   All attached remote backends produce a complete local --run-dir that
@@ -679,6 +679,12 @@ run_logged_step() {
     esac
     shift
 
+    local stage="" status_pid=""
+    case "$step" in
+        model_provenance|deploy_trained_models) stage=deploy-validation ;;
+        compare_models*) stage=eval ;;
+        plot_*) stage=plots ;;
+    esac
     run_cmd mkdir -p "$WORKFLOW_LOG_DIR"
     record_workflow_event "$step" start \
         "log=$log_file command=$(format_command "$@")"
@@ -688,6 +694,12 @@ run_logged_step() {
         return 0
     fi
 
+    if [ -n "$stage" ]; then
+        MHCFLURRY_STATUS_BACKEND=local python3 "$REPO/mhcflurry/training_status.py" \
+            "$RUN_DIR" --stage "$stage" || warn "Could not report $stage status"
+        python3 "$REPO/mhcflurry/training_status.py" "$RUN_DIR" --watch-pid "$$" &
+        status_pid=$!
+    fi
     {
         printf '[%s] start step=%s command=' "$(workflow_timestamp)" "$step"
         format_command "$@"
@@ -710,6 +722,12 @@ run_logged_step() {
         printf '[%s] end step=%s status=%s\n' \
             "$(workflow_timestamp)" "$step" "$status"
     } | tee -a "$log_file" >&2
+    if [ -n "$stage" ]; then
+        kill "$status_pid" 2>/dev/null || true
+        wait "$status_pid" 2>/dev/null || true
+        python3 "$REPO/mhcflurry/training_status.py" "$RUN_DIR" --exit-code "$status" ||
+            warn "Could not report $stage result"
+    fi
     record_workflow_event "$step" "$status" "log=$log_file"
     return "$status"
 }
@@ -1944,6 +1962,7 @@ build_runplz_common_env() {
         effective_min_disk=none
     fi
     RUNPLZ_COMMON_ENV=(
+        "MHCFLURRY_STATUS_BACKEND=$BACKEND"
         "MHCFLURRY_OUT=$RUN_DIR"
         "REPO=$REPO"
         "MHCFLURRY_RELEASE_RECIPE=$MHCFLURRY_RELEASE_RECIPE"
@@ -2124,6 +2143,10 @@ run_runplz_cloud_training() {
             ;;
     esac
     if [ "$DETACH" = "1" ]; then
+        # Keep GCE's provider deadline and output validation on the regular path.
+        case "$target_backend" in
+            modal|slurm) runplz_env+=("MHCFLURRY_CONTROLLER_DIR=$RUN_DIR") ;;
+        esac
         runplz_cmd+=(--detach)
     fi
     runplz_cmd+=("$REPO/scripts/training/launch_pan_allele_training_remote.py")
@@ -2321,7 +2344,7 @@ BREV_INSTANCE_TYPE="${RUNPLZ_BREV_INSTANCE_TYPE:-${BREV_INSTANCE_TYPE:-}}"
 DEFAULT_BREV_PROVISION_INSTANCE_TYPE="${DEFAULT_BREV_PROVISION_INSTANCE_TYPE:-}"
 BREV_CONTAINER_IMAGE="${BREV_CONTAINER_IMAGE:-pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime}"
 BREV_MAX_RUNTIME_SECONDS="${RUNPLZ_BREV_MAX_RUNTIME_SECONDS:-${BREV_MAX_RUNTIME_SECONDS:-}}"
-RUNPLZ_MIN_VERSION="5.32.0"
+RUNPLZ_MIN_VERSION="5.35.1"
 CONFIRM_PROVISION="${MHCFLURRY_CONFIRM_PROVISION:-0}"
 DETACH=0
 DETACHED_SUBMITTED=0
@@ -3451,6 +3474,7 @@ if [ "$SKIP_TRAIN" != "1" ]; then
             REMOTE_REPO_QUOTED="$(shell_quote "$REMOTE_REPO")"
             REMOTE_COMMAND="cd $REMOTE_REPO_QUOTED"
             REMOTE_COMMAND="$REMOTE_COMMAND && MHCFLURRY_OUT=$(shell_quote "$REMOTE_RUN_DIR")"
+            REMOTE_COMMAND="$REMOTE_COMMAND MHCFLURRY_STATUS_BACKEND=ssh"
             REMOTE_COMMAND="$REMOTE_COMMAND REPO=$(shell_quote "$REMOTE_REPO")"
             REMOTE_COMMAND="$REMOTE_COMMAND MHCFLURRY_RELEASE_WORKFLOW_ID=$(shell_quote "$WORKFLOW_RUN_ID")"
             REMOTE_COMMAND="$REMOTE_COMMAND MHCFLURRY_RELEASE_GIT_COMMIT=\$(git -C $REMOTE_REPO_QUOTED rev-parse HEAD)"

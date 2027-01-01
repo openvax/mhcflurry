@@ -665,6 +665,8 @@ def train_models(args):
 
     # Work items are dispatched separately. Do not copy the complete queue
     # into every spawn worker as part of its read-only training context.
+    from ..training_status import model_progress
+
     all_work_items = WORKER_CONTEXT.pop("work_items")
     if not args.cluster_parallelism:
         refine_local_parallelism_from_worker_context(args, WORKER_CONTEXT)
@@ -682,6 +684,7 @@ def train_models(args):
     print("Found %d work items, of which %d are incomplete and will run now." % (
         len(all_work_items), len(work_items)))
 
+    report_saved = model_progress(all_work_items, work_items)
     serial_run = not args.cluster_parallelism and args.num_jobs == 0
 
     # The estimated time to completion is more accurate if we randomize
@@ -719,6 +722,7 @@ def train_models(args):
             item = work_items.pop(0)  # want to keep freeing up memory
             work_predictor = train_model(**item)
             assert work_predictor is predictor
+            report_saved(item["work_item_name"])
         assert not work_items
         results_generator = None
     elif args.cluster_parallelism:
@@ -765,6 +769,8 @@ def train_models(args):
                     args.out_models_dir,
                     model_names_to_write=[new_model_name],
                     write_metadata=False)
+                saved = new_predictor.neural_networks[0]
+                report_saved(saved.fit_info[-1]["training_info"]["work_item_name"])
                 print(
                     "Saved predictor (%d models total) with 1 new models"
                     "in %0.2f sec to %s" % (
@@ -907,6 +913,9 @@ def train_model(
 
     if compile_warmup_only:
         return _run_compile_warmup(hyperparameters, fold_num, constant_data)
+
+    from ..training_status import model_started
+    model_started(work_item_name, hyperparameters)
 
     df = constant_data["train_data"]
     folds_df = constant_data["folds_df"]

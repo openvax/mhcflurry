@@ -106,9 +106,13 @@ scripts/release/retrain_evaluate_deploy.sh --help
 
 The release workflow (`scripts/release/retrain_evaluate_deploy.sh`) runs
 locally, over SSH, on an HPC Slurm cluster, or on provisioned cloud GPUs
-(Brev, Google Cloud Compute Engine, AWS EC2, and Modal) via `runplz>=5.32.0,<6`.
+(Brev, Google Cloud Compute Engine, AWS EC2, and Modal) via `runplz>=5.35.1,<6`.
 Install optional cloud support with `pip install "mhcflurry[cloud]"`.
 
+- Read a live or synchronized run with
+  `mhcflurry training-status --run-dir RUN_DIR`. Add `--json` for automation.
+  The [release guide](https://github.com/openvax/mhcflurry/blob/master/scripts/release/README.md#monitor-a-release)
+  covers SSH, Brev, GPU metrics and interpretation of the ETA.
 - Inspect backend readiness and auth prerequisites offline:
   `mhcflurry train cloud-backends` (add `--verify-network` for bounded CLI/tool
   checks) or `runplz doctor`.

@@ -43,7 +43,7 @@ scripts/release/retrain_evaluate_deploy.sh --help
 ```
 
 It coordinates training, evaluation, plots, remote artifact synchronization
-(local, SSH, Brev, GCP, AWS, Modal, and Slurm via `runplz>=5.32.0,<6`), optional
+(local, SSH, Brev, GCP, AWS, Modal, and Slurm via `runplz>=5.35.1,<6`), optional
 GCS experiment archiving, and optional deployment. Deployment is never enabled
 by default.
 

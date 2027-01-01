@@ -207,6 +207,8 @@ def write_runplz_output_pointer(out, environ=os.environ):
 
 def remote_training_env(environ=os.environ):
     env = {
+        "MHCFLURRY_STATUS_BACKEND": environ.get(
+            "MHCFLURRY_STATUS_BACKEND", environ.get("RUNPLZ_BACKEND", "remote")),
         "COMPARE_INCLUDE": environ.get(
             "COMPARE_INCLUDE", "affinity,processing,presentation"
         ),
@@ -500,11 +502,16 @@ def train_release_full():
             env=env,
         )
         if workflow == "full":
-            validate_remote_release_artifacts(repo, out, env)
+            from mhcflurry.training_status import monitored_stage
+
+            with monitored_stage(out, "validation"):
+                validate_remote_release_artifacts(repo, out, env)
             if env_bool(env, "RUN_RELEASE_EVAL", default=False):
-                run_release_evaluation(repo, out, env)
+                with monitored_stage(out, "eval"):
+                    run_release_evaluation(repo, out, env)
             if env_bool(env, "RUN_RELEASE_PLOTS", default=False):
-                run_release_plots(repo, out, env)
+                with monitored_stage(out, "plots"):
+                    run_release_plots(repo, out, env)
     except subprocess.CalledProcessError as e:
         if exit_path is not None:
             exit_path.write_text(str(e.returncode))
@@ -762,4 +769,20 @@ def run_release_plots(repo, out, env):
 def main():
     validate_smoke_output()
     validate_local_release_source(Path.cwd())
-    train_release_full.remote()
+    runplz = import_runplz()
+    backend = os.environ.get("RUNPLZ_BACKEND", "")
+    directory = os.environ.get("MHCFLURRY_CONTROLLER_DIR", "").strip()
+    with runplz.teardown_scope():
+        if not directory:
+            return train_release_full.remote()
+        if backend not in ("modal", "slurm") or not env_bool(
+                os.environ, f"RUNPLZ_{backend.upper()}_DETACH", default=False):
+            raise ValueError("A training controller requires detached Modal or Slurm execution")
+        if MIN_CPU is None or MIN_MEMORY is None:
+            raise ValueError("A training controller requires explicit CPU and memory requests")
+        spec = runplz.ControllerSpec(
+            name="mhcflurry-release", function=train_release_full,
+            min_cpu=MIN_CPU, min_memory=MIN_MEMORY, min_disk=MIN_DISK,
+            max_runtime_seconds=FUNCTION_TIMEOUT_SECONDS,
+        )
+        runplz.launch_controller(app, spec, backend=backend, outputs_dir=directory)

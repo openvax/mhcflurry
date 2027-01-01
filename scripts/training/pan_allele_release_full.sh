@@ -65,7 +65,19 @@ source "$SCRIPT_DIR/gpu_telemetry.sh"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/release_recipes.sh"
 GPU_TELEMETRY_PID=""
-trap stop_gpu_telemetry EXIT
+# The status writer is independent of the model bundle and existing CSV logs.
+training_status() {
+    python "$REPO/mhcflurry/training_status.py" "$MHCFLURRY_STATUS_DIR" "$@" ||
+        echo "Warning: could not update training status." >&2
+}
+
+finish_training_status() {
+    local code=$?
+    stop_gpu_telemetry
+    kill "$STATUS_PID" 2>/dev/null || true
+    wait "$STATUS_PID" 2>/dev/null || true
+    training_status --exit-code "$code"
+}
 
 export PYTHONUNBUFFERED=1
 # Same eager/full-FP32 release defaults as the affinity stage.
@@ -95,6 +107,15 @@ echo "training-data vintage: $MHCFLURRY_RELEASE_DATA_VINTAGE (download label ${M
 
 BASE_OUT="$MHCFLURRY_OUT"
 mkdir -p "$BASE_OUT/affinity" "$BASE_OUT/processing" "$BASE_OUT/presentation"
+export MHCFLURRY_STATUS_DIR="$(cd "$BASE_OUT" && pwd)"
+export MHCFLURRY_STATUS_BACKEND="${MHCFLURRY_STATUS_BACKEND:-local}"
+training_status --stage preparation
+python "$REPO/mhcflurry/training_status.py" "$MHCFLURRY_STATUS_DIR" --watch-pid "$$" &
+STATUS_PID=$!
+trap finish_training_status EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Freeze the final evaluation boundary before any training work. The public
 # data_evaluation bundle is train-excluded relative to the old public models;
@@ -382,6 +403,7 @@ compress_csv_bzip2() {
 # STAGE 1 — AFFINITY
 # ============================================================
 echo "=== STAGE 1: AFFINITY ==="
+training_status --stage affinity
 STAGE1_START=$(date +%s)
 AFFINITY_NUM_JOBS="${AFFINITY_NUM_JOBS:-}"
 if [ -z "$AFFINITY_NUM_JOBS" ] && [ "$GPUS" -eq 0 ]; then
@@ -417,6 +439,7 @@ echo "affinity predictor: $AFFINITY_PREDICTOR"
 # the configured with-flanks source (short_flanks by default).
 # ============================================================
 echo "=== STAGE 2: PROCESSING ==="
+training_status --stage processing
 STAGE2_START=$(date +%s)
 start_gpu_telemetry "$BASE_OUT/processing/gpu_occupancy.csv"
 cd "$BASE_OUT/processing"
@@ -503,7 +526,9 @@ mhcflurry class1-generate-training-hyperparameters processing-base \
     --init glorot_uniform \
     > hyperparameters.base.yaml
 
+export MHCFLURRY_STATUS_HELD_OUT="$PROCESSING_HELD_OUT_SAMPLES"
 for kind in $PROCESSING_VARIANTS; do
+    training_status --stage processing --variant "$kind"
     PROCESSING_VARIANT_HYPERPARAMETER_ARGS=(
         --optimizer-implementation keras
         --init glorot_uniform
@@ -665,6 +690,7 @@ echo "STAGE 2 duration: $(( $(date +%s) - STAGE2_START )) sec"
 # STAGE 3 — PRESENTATION (Class1PresentationPredictor)
 # ============================================================
 echo "=== STAGE 3: PRESENTATION ==="
+training_status --stage presentation
 STAGE3_START=$(date +%s)
 start_gpu_telemetry "$BASE_OUT/presentation/gpu_occupancy.csv"
 cd "$BASE_OUT/presentation"
@@ -694,6 +720,7 @@ mhcflurry class1-train-presentation-models \
     --feature-chunk-size "$PRESENTATION_FEATURE_CHUNK_SIZE" \
     "${PRESENTATION_PARALLELISM_ARGS[@]}"
 
+training_status --stage calibration
 mhcflurry calibrate-percentile-ranks \
     --models-dir "$(pwd)/models" \
     --match-amino-acid-distribution-data "$AFFINITY_PREDICTOR/train_data.csv.bz2" \
@@ -716,6 +743,7 @@ cp "$PRESENTATION_PROCESSING_WITH_FLANKS_PATH/train_data.csv.bz2" \
 cp "$BASE_OUT/processing/models.selected.no_flank/train_data.csv.bz2" \
     "$(pwd)/models/processing_predictor_no_flank_train_data.csv.bz2"
 
+training_status --stage validation
 mhcflurry train release-holdout validate \
     --holdout-dir "$RELEASE_HOLDOUT_DIR" \
     --affinity-training-data "$AFFINITY_PREDICTOR/train_data.csv.bz2" \

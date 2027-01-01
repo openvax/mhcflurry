@@ -13,7 +13,7 @@ by that correction.
 
 ## Launch on Modal
 
-The maintained launcher uses `runplz>=5.32.0,<6` (`pip install "mhcflurry[cloud]"`)
+The maintained launcher uses `runplz>=5.35.1,<6` (`pip install "mhcflurry[cloud]"`)
 and a persistent Modal volume. You can invoke it through
 `scripts/release/retrain_evaluate_deploy.sh --backend modal --detach --modal-volume ... --confirm-provision`
 or directly with `runplz modal --detach` below. Setting `RUNPLZ_BACKEND=modal`

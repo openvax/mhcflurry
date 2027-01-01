@@ -323,5 +323,11 @@ def Xtest_run_parallel():
 
 @pytest.mark.slow
 @pytest.mark.integration
-def test_run_serial():
+def test_run_serial(tmp_path, monkeypatch):
+    from mhcflurry.training_status import training_status, update_status
+
+    monkeypatch.setenv("MHCFLURRY_STATUS_DIR", str(tmp_path))
+    update_status(tmp_path, stage="processing")
     run_and_check(n_jobs=0)
+    progress = training_status(tmp_path)["progress"]
+    assert progress["completed"] == progress["total"] == 4

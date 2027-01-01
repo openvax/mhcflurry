@@ -104,7 +104,11 @@ jobs:
           if [ "${CI_MODE}" = "full" ]; then
               pip install -r docs/requirements.txt
           fi
-          pip install .
+          if [ "${CI_MODE}" = "full" ] && [ "${{ matrix.python-version }}" = "3.11" ]; then
+              pip install ".[cloud]"
+          else
+              pip install .
+          fi
 
       - name: Lint Python
         if: needs.classify.outputs.mode == 'full' || matrix.python-version == '3.11'

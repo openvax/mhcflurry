@@ -1158,7 +1158,7 @@ def test_final_230_candidate_profile_freezes_decision_set(tmp_path):
 def test_release_workflow_sync_is_workflow_id_scoped():
     script = pathlib.Path(
         "scripts/release/retrain_evaluate_deploy.sh").read_text()
-    assert 'RUNPLZ_MIN_VERSION="5.32.0"' in script
+    assert 'RUNPLZ_MIN_VERSION="5.35.1"' in script
     assert "require_clean_runplz" in script
     assert "run_dir_matches_workflow || return 1" in script
     assert "remote_workflow_id" in script
@@ -1182,15 +1182,15 @@ def test_release_workflow_validates_selected_runplz_interpreter(tmp_path):
         / "site-packages"
     )
     package_dir = site_packages / "runplz"
-    distribution_dir = site_packages / "runplz-5.32.0.dist-info"
+    distribution_dir = site_packages / "runplz-5.35.1.dist-info"
     package_dir.mkdir(parents=True)
     distribution_dir.mkdir()
     (fake_checkout / ".git").mkdir()
     (package_dir / "__init__.py").write_text(
-        '__version__ = "5.32.0"\n'
+        '__version__ = "5.35.1"\n'
     )
     (distribution_dir / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.32.0\n"
+        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.35.1\n"
     )
 
     fake_bin = tmp_path / "bin"
@@ -2824,7 +2824,7 @@ def test_modal_launcher_resources(monkeypatch, fake_runplz, launcher, prefix):
     module = _load_script_module(path, path.stem)
     assert subprocess.run is original_run
     options = module.app.function_options
-    assert "runplz>=5.32.0,<6" in options["image"].pip_packages
+    assert "runplz>=5.35.1,<6" in options["image"].pip_packages
     assert options["min_gpus"] == 1
     assert "num_gpus" not in options
     assert options["volumes"]["/out"] == "mhcflurry-230-final-weights"
@@ -2849,7 +2849,7 @@ def test_remote_launcher_preserves_shared_minibatch_override(
     assert module.OUTPUT_VOLUMES == {"/out": "test-output-volume"}
     assert module.FUNCTION_TIMEOUT_SECONDS == 86400
     options = module.app.function_options
-    assert "runplz>=5.32.0,<6" in options["image"].pip_packages
+    assert "runplz>=5.35.1,<6" in options["image"].pip_packages
     assert options["min_gpus"] == 3
     assert "num_gpus" not in options
     assert module.remote_training_env({})["TRAINING_MINIBATCH_SIZE"] == "128"

@@ -55,6 +55,9 @@ _SUBCOMMANDS = {
     "train": (
         "mhcflurry.cli.train_command", "run_argv",
         "Release-training workflows."),
+    "training-status": (
+        "mhcflurry.cli.training_status_command", "run",
+        "Show progress and worker telemetry for a live or synchronized release."),
     "eval": (
         "mhcflurry.cli.eval_command", "run_argv",
         "Evaluation, model comparison, and paper-figure workflows."),
@@ -131,7 +134,7 @@ _HELP_GROUPS = (
         "eval",
     )),
     ("Release training", (
-        "train",
+        "train", "training-status",
     )),
     ("Helpers", (
         "class1-generate-training-hyperparameters",
@@ -172,6 +175,7 @@ FLAG_COMPLETION_SUBCOMMANDS = (
     "downloads",
     "pseudosequences",
     "train",
+    "training-status",
     "eval",
     "calibrate-percentile-ranks",
     "class1-train-allele-specific-models",
