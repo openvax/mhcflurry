@@ -32,6 +32,21 @@ def make_parser(prog="mhcflurry train"):
         add_help=False,
         help="Verify cached matched processing data before reuse.",
     )
+    cloud_backends = sub.add_parser(
+        "cloud-backends",
+        add_help=False,
+        help="List retraining execution backends and inspect runplz readiness.",
+    )
+    cloud_backends.add_argument(
+        "--verify-network",
+        action="store_true",
+        help="Run bounded provider/CLI checks in addition to local config probes.",
+    )
+    cloud_backends.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON.",
+    )
     holdout = sub.add_parser(
         "release-holdout",
         add_help=False,
@@ -62,13 +77,15 @@ def make_parser(prog="mhcflurry train"):
 def _format_help(prog):
     return "\n".join([
         (
-            "usage: %s {release-holdout,plot-loss-curves,snapshot-experiment,"
-            "materialize-affinity-checkpoint,validate-processing-data} ..." % prog
+            "usage: %s {cloud-backends,release-holdout,plot-loss-curves,"
+            "snapshot-experiment,materialize-affinity-checkpoint,"
+            "validate-processing-data} ..." % prog
         ),
         "",
         "Training workflows.",
         "",
         "Subcommands:",
+        "  cloud-backends      List execution backends and check runplz readiness.",
         "  release-holdout     Build/validate frozen evaluation exclusions.",
         "  plot-loss-curves    Plot candidate losses and selected models.",
         "  snapshot-experiment Archive hashes, provenance, metrics, and epoch tables.",
@@ -77,6 +94,7 @@ def _format_help(prog):
         "  validate-processing-data Verify cached matching assignments and metadata.",
         "",
         "Examples:",
+        "  %s cloud-backends" % prog,
         "  %s plot-loss-curves --selected-dir models.combined --out plots" % prog,
         "  %s snapshot-experiment --source-dir results/run --name batch-sweep" % prog,
         (
@@ -89,6 +107,36 @@ def _format_help(prog):
 def run_argv(argv, prog="mhcflurry train"):
     if not argv or argv[0] in ("-h", "--help"):
         print(style_help(_format_help(prog), sys.stdout))
+        return 0
+    if argv[0] == "cloud-backends":
+        import json
+        from ..cloud_training import detect_available_backends, format_backend_table
+
+        backend_parser = HelpArgumentParser(
+            prog=prog + " cloud-backends",
+            description=(
+                "List supported retraining backends (local, SSH, Brev, GCP, "
+                "AWS, Modal, Slurm) and check local runplz readiness."
+            ),
+        )
+        backend_parser.add_argument(
+            "--verify-network",
+            action="store_true",
+            help="Run bounded provider/CLI checks in addition to local config probes.",
+        )
+        backend_parser.add_argument(
+            "--json",
+            action="store_true",
+            help="Emit machine-readable JSON.",
+        )
+        backend_args = backend_parser.parse_args(argv[1:])
+        report = detect_available_backends(
+            verify_network=backend_args.verify_network
+        )
+        if backend_args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(format_backend_table(report))
         return 0
     if argv[0] == "validate-processing-data":
         import pandas

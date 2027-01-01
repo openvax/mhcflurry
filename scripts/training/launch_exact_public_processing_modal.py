@@ -11,7 +11,15 @@ from pathlib import Path
 import subprocess
 import sys
 
-from runplz import App, Image, ModalConfig
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mhcflurry.cloud_training import (
+    MODAL_EXTRA_PIP_PACKAGES,
+    build_cloud_app,
+    build_training_image,
+)
 
 
 VOLUME = "mhcflurry-230-final-weights"
@@ -19,16 +27,18 @@ RUN_ID = os.environ["EXACT_PUBLIC_RUN_ID"]
 SOURCE_COMMIT = os.environ["EXACT_PUBLIC_SOURCE_COMMIT"]
 SOURCE_SHA256 = os.environ["EXACT_PUBLIC_SOURCE_SHA256"]
 
-app = App("mhcflurry-" + RUN_ID, modal_config=ModalConfig(detach=True))
 # A git archive has no .git ancestor. runplz otherwise falls back to the
 # nested launcher's directory, staging scripts/training rather than the package.
-app.repo_root = Path(__file__).resolve().parents[2]
-if not (app.repo_root / "pyproject.toml").is_file():
-    raise ValueError("Launch from a complete mhcflurry source archive")
-image = (Image.from_registry("pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime")
-         .apt_install("python-is-python3", "bzip2", "build-essential", "git")
-         .pip_install("runplz==5.0.0", "pyarrow", "pypdf", "reportlab")
-         .pip_install_local_dir(".", editable=True))
+app = build_cloud_app(
+    "mhcflurry-" + RUN_ID,
+    repo_root=REPO_ROOT,
+    modal_detach=True,
+    include_all_backends=False,
+)
+image = build_training_image(
+    apt_packages=("python-is-python3", "bzip2", "build-essential", "git"),
+    pip_packages=MODAL_EXTRA_PIP_PACKAGES,
+)
 
 
 @app.function(

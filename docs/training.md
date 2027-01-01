@@ -13,7 +13,9 @@ Measurements spanning many alleles
 : Run `mhcflurry class1-train-pan-allele-models`.
 
 Full retrain, selection, calibration, and evaluation
-: Run `mhcflurry train pan-allele-release`.
+: Run `scripts/release/retrain_evaluate_deploy.sh` from a source checkout
+  (use `mhcflurry train cloud-backends` to inspect available local, SSH,
+  cloud, and Slurm backends).
 
 The low-level commands fit candidate models. Production ensembles also require
 model selection and percentile calibration; use the release workflow when you
@@ -96,19 +98,36 @@ individual flags from an old run:
 
 ```shell
 mhcflurry class1-train-pan-allele-models --help
-mhcflurry train pan-allele-release --help
+mhcflurry train cloud-backends
+scripts/release/retrain_evaluate_deploy.sh --help
 ```
 
-## Release workflow
+## Release workflow and cloud/HPC backends
 
-The release workflow can run locally or on a configured remote backend. It
-records source and workflow provenance, resumes completed phases, compares the
-candidate with public models, and copies review artifacts back to the control
-machine. Deployment is opt-in.
+The release workflow (`scripts/release/retrain_evaluate_deploy.sh`) runs
+locally, over SSH, on an HPC Slurm cluster, or on provisioned cloud GPUs
+(Brev, Google Cloud Compute Engine, AWS EC2, and Modal) via `runplz>=5.32.0,<6`.
+Install optional cloud support with `pip install "mhcflurry[cloud]"`.
+
+- Inspect backend readiness and auth prerequisites offline:
+  `mhcflurry train cloud-backends` (add `--verify-network` for bounded CLI/tool
+  checks) or `runplz doctor`.
+- Preview placement and generated commands without launching compute:
+  pass `--dry-run` to `scripts/release/retrain_evaluate_deploy.sh` or run
+  `runplz plan <backend> scripts/training/launch_pan_allele_training_remote.py --json`.
+- Live runs on provisioned cloud backends (`brev-provision`, `gcp`, `aws`,
+  `modal`) require explicit opt-in via `--confirm-provision` so multi-GPU
+  cloud spend is never accidental.
+- Detached submission (`--detach` on `gcp`, `modal`, and `slurm`) uses native
+  `runplz status`, `runplz tail -f`, and `runplz collect` to produce the same
+  local run directory consumed by evaluation, plotting, optional GCS archiving
+  (`--archive-bucket`), and deployment validation.
 
 Leave worker counts, GPU packing, DataLoader workers, and prediction batches on
-`auto` initially. See {doc}`configuration` before pinning resource values and
-the [maintained training scripts](https://github.com/openvax/mhcflurry/tree/master/scripts/training)
+`auto` initially. See {doc}`configuration` before pinning resource values,
+[scripts/release/README.md](https://github.com/openvax/mhcflurry/blob/master/scripts/release/README.md)
+for backend examples and credential setup, and the
+[maintained training scripts](https://github.com/openvax/mhcflurry/tree/master/scripts/training)
 for the current release recipe.
 
 ## Evaluate before use

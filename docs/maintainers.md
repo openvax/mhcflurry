@@ -35,14 +35,17 @@ and {doc}`auto_sizing_audit` for GPU memory and worker counts.
   clean checkout. A new fit need not reproduce the original training
   trajectory.
 
-To see the options for a model release, run:
+To inspect available execution backends and release workflow options, run:
 
 ```shell
-mhcflurry train pan-allele-release --help
+mhcflurry train cloud-backends
+scripts/release/retrain_evaluate_deploy.sh --help
 ```
 
-It coordinates training, evaluation, plots, remote artifact synchronization,
-and optional deployment. Deployment is never enabled by default.
+It coordinates training, evaluation, plots, remote artifact synchronization
+(local, SSH, Brev, GCP, AWS, Modal, and Slurm via `runplz>=5.32.0,<6`), optional
+GCS experiment archiving, and optional deployment. Deployment is never enabled
+by default.
 
 ## Training internals
 

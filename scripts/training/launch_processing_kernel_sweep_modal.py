@@ -11,7 +11,15 @@ import shutil
 import subprocess
 import sys
 
-from runplz import App, Image
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mhcflurry.cloud_training import (
+    MODAL_EXTRA_PIP_PACKAGES,
+    build_cloud_app,
+    build_training_image,
+)
 
 
 RUN_ID = os.environ["PROCESSING_KERNEL_RUN_ID"]
@@ -35,14 +43,15 @@ if EVALUATION not in ("all", "none"):
     raise ValueError("PROCESSING_KERNEL_EVALUATION must be all or none")
 VOLUME = "mhcflurry-230-final-weights"
 PRIOR_VOLUME = "mhcflurry-processing-cleavage-f50c70f8c-20260904"
-app = App("mhcflurry-" + RUN_ID)
-app.repo_root = Path(__file__).resolve().parents[2]
-if not (app.repo_root / "pyproject.toml").is_file():
-    raise ValueError("Launch from a complete frozen mhcflurry source extraction")
-image = (Image.from_registry("pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime")
-         .apt_install("python-is-python3", "bzip2", "build-essential", "git")
-         .pip_install("runplz==5.0.0", "pyarrow", "pypdf", "reportlab")
-         .pip_install_local_dir(".", editable=True))
+app = build_cloud_app(
+    "mhcflurry-" + RUN_ID,
+    repo_root=REPO_ROOT,
+    include_all_backends=False,
+)
+image = build_training_image(
+    apt_packages=("python-is-python3", "bzip2", "build-essential", "git"),
+    pip_packages=MODAL_EXTRA_PIP_PACKAGES,
+)
 
 
 @app.function(
