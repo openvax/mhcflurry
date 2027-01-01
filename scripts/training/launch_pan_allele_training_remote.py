@@ -12,13 +12,13 @@
 # limitations under the License.
 
 """
-Launch pan-allele training on remote GPU machines.
+Launch pan-allele training on remote cloud and HPC machines via runplz.
 
-This is the maintained runplz wrapper for the full release workflow and its
-paired pre-release ablation panels. The release workflow chooses whether Brev
-should use an existing instance or intentionally provision one by setting
-RUNPLZ_BREV_* environment variables before invoking ``runplz brev``. Local
-runs should call the shell scripts directly.
+This is the maintained runplz launcher for the full release workflow and its
+paired pre-release ablation panels across Brev, GCP, AWS, Modal, Slurm, SSH,
+and local Docker. Backend configuration and resource constraints come from
+``RUNPLZ_*`` environment variables (parsed by ``mhcflurry.cloud_training``).
+Local runs should call the shell scripts directly.
 """
 
 from __future__ import annotations
@@ -28,36 +28,55 @@ import subprocess
 import sys
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mhcflurry.cloud_training import (
+    CloudResourceSpec,
+    RUNPLZ_VERSION_SPEC,
+    aws_config_from_env,
+    brev_config_from_env,
+    build_cloud_app,
+    build_training_image,
+    experiment_archive_from_env,
+    gcp_config_from_env,
+    import_runplz,
+    modal_config_from_env,
+    parse_env_bool as env_bool,
+    parse_env_csv as env_csv_tuple,
+    parse_env_int as env_int_optional,
+    slurm_config_from_env,
+)
+
 try:
-    from runplz import App, Image
-    from runplz.config import BrevConfig
+    import_runplz()
 except ImportError as e:
     raise SystemExit(
         "runplz is required for this launcher. Install it with "
-        "`pip install runplz==5.0.0` or run pan_allele_release_full.sh locally."
+        "`pip install 'mhcflurry[cloud]'` (or `pip install '%s'`) "
+        "or run pan_allele_release_full.sh locally." % RUNPLZ_VERSION_SPEC
     ) from e
 
 
 APP_NAME = os.environ.get("RUNPLZ_APP_NAME", "mhcflurry-pan-allele-training")
-GPU_TYPE = os.environ.get("RUNPLZ_GPU", "A100")
-NUM_GPUS = int(os.environ.get("RUNPLZ_NUM_GPUS", "4"))
-MIN_GPU_MEMORY = int(os.environ.get("RUNPLZ_MIN_GPU_MEMORY", "35"))
-MIN_CPU = int(os.environ.get("RUNPLZ_MIN_CPU", "32"))
-MIN_MEMORY = int(os.environ.get("RUNPLZ_MIN_MEMORY", "300"))
-_MIN_DISK_VALUE = os.environ.get("RUNPLZ_MIN_DISK", "1000").strip()
-MIN_DISK = (
-    None if _MIN_DISK_VALUE.lower() in {"", "none", "null"}
-    else int(_MIN_DISK_VALUE)
-)
+RESOURCE_SPEC = CloudResourceSpec.from_env(os.environ)
+GPU_TYPE = RESOURCE_SPEC.gpu
+NUM_GPUS = RESOURCE_SPEC.min_gpus
+MIN_GPU_MEMORY = RESOURCE_SPEC.min_gpu_memory
+MIN_CPU = RESOURCE_SPEC.min_cpu
+MIN_MEMORY = RESOURCE_SPEC.min_memory
+MIN_DISK = RESOURCE_SPEC.min_disk
+LOCAL_NVME_GB = RESOURCE_SPEC.local_nvme_gb
 _OUTPUT_VOLUME_NAME = os.environ.get("RUNPLZ_OUTPUT_VOLUME", "").strip()
 OUTPUT_VOLUMES = (
     {"/out": _OUTPUT_VOLUME_NAME} if _OUTPUT_VOLUME_NAME else {}
 )
+OUTPUT_DESTINATION = os.environ.get("RUNPLZ_OUTPUT_URI", "").strip() or None
 # Modal rejects function timeouts above 24 hours before allocating a worker.
 # Keep the shared launcher valid on every backend by default; long release
 # jobs resume from their persistent manifests in another 24-hour window.
-FUNCTION_TIMEOUT_SECONDS = int(os.environ.get(
-    "RUNPLZ_TIMEOUT_SECONDS", str(60 * 60 * 24)))
+FUNCTION_TIMEOUT_SECONDS = RESOURCE_SPEC.timeout_seconds
 DEFAULT_OUT = os.environ.get(
     "MHCFLURRY_OUT", "/root/mhcflurry-pan-allele-training-run"
 )
@@ -79,25 +98,6 @@ REMOTE_WORKFLOW_SCRIPTS = {
         "scripts/training/run_processing_cleavage_boundary_radius_remote.sh"
     ),
 }
-
-
-def env_bool(environ, name, default=False):
-    value = environ.get(name)
-    if value is None:
-        return default
-    normalized = value.strip().lower()
-    if normalized in TRUE_ENV_VALUES:
-        return True
-    if normalized in FALSE_ENV_VALUES:
-        return False
-    raise ValueError(
-        "%s must be one of %s or %s; got %r" % (
-            name,
-            sorted(TRUE_ENV_VALUES),
-            sorted(FALSE_ENV_VALUES),
-            value,
-        )
-    )
 
 
 def compare_torch_compile_value(environ):
@@ -130,22 +130,6 @@ def compare_matmul_precision_value(environ):
             "medium; got %r" % value
         )
     return normalized
-
-
-def env_int_optional(environ, name):
-    value = environ.get(name)
-    if value is None or not value.strip():
-        return None
-    return int(value)
-
-
-def env_csv_tuple(environ, name, default):
-    value = environ.get(name)
-    if value is None:
-        return default
-    if not value.strip():
-        return ()
-    return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
 def remote_workflow_script(environ=os.environ):
@@ -219,33 +203,6 @@ def write_runplz_output_pointer(out, environ=os.environ):
     pointer.parent.mkdir(parents=True, exist_ok=True)
     pointer.write_text(str(out) + "\n")
     return pointer
-
-
-def brev_config_from_env(environ=os.environ):
-    return BrevConfig(
-        auto_create_instances=env_bool(
-            environ, "RUNPLZ_BREV_AUTO_CREATE", default=False
-        ),
-        instance_type=(
-            environ.get("RUNPLZ_BREV_INSTANCE_TYPE")
-            or environ.get("BREV_INSTANCE_TYPE")
-            or None
-        ),
-        mode=environ.get("RUNPLZ_BREV_MODE", "container"),
-        on_finish=environ.get("RUNPLZ_BREV_ON_FINISH", "leave"),
-        max_runtime_seconds=env_int_optional(
-            environ, "RUNPLZ_BREV_MAX_RUNTIME_SECONDS"
-        ),
-        ssh_ready_wait_seconds=int(
-            environ.get("RUNPLZ_BREV_SSH_READY_WAIT_SECONDS", "2400")
-        ),
-        instance_type_fallback_count=int(
-            environ.get("RUNPLZ_BREV_INSTANCE_TYPE_FALLBACK_COUNT", "3")
-        ),
-        exclude_providers=env_csv_tuple(
-            environ, "RUNPLZ_BREV_EXCLUDE_PROVIDERS", ("oci",)
-        ),
-    )
 
 
 def remote_training_env(environ=os.environ):
@@ -480,48 +437,22 @@ def remote_training_env(environ=os.environ):
     return env
 
 
-image = (
-    Image.from_registry(
-        os.environ.get(
-            "RUNPLZ_IMAGE",
-            "pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime",
-        )
-    )
-    .apt_install(
-        "python-is-python3",
-        "bzip2",
-        "wget",
-        "rsync",
-        "build-essential",
-        "git",
-        "libhdf5-dev",
-        "libxml2-dev",
-        "libxslt1-dev",
-        "procps",
-    )
-    .pip_install("pypdf")
-    # The remote bootstrap re-imports this launcher. Match the release CLI.
-    .pip_install("runplz==5.0.0")
-    .pip_install_local_dir(".", editable=True)
-)
+image = build_training_image(pip_packages=("pypdf",), environ=os.environ)
 
-app = App(
+app = build_cloud_app(
     APP_NAME,
-    brev_config=brev_config_from_env(),
+    environ=os.environ,
+    repo_root=REPO_ROOT,
 )
 
 
 @app.function(
-    image=image,
-    gpu=GPU_TYPE,
-    min_gpus=NUM_GPUS,
-    min_gpu_memory=MIN_GPU_MEMORY,
-    min_cpu=MIN_CPU,
-    min_memory=MIN_MEMORY,
-    min_disk=MIN_DISK,
-    volumes=OUTPUT_VOLUMES,
-    timeout=FUNCTION_TIMEOUT_SECONDS,
-    env=remote_training_env(),
+    **RESOURCE_SPEC.to_function_kwargs(
+        image=image,
+        volumes=OUTPUT_VOLUMES,
+        outputs=OUTPUT_DESTINATION,
+        env=remote_training_env(),
+    )
 )
 def train_release_full():
     """Run the selected maintained release or ablation workflow."""

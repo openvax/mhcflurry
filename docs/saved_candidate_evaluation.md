@@ -48,8 +48,8 @@ The Modal launcher runs evaluation only. Set `SAVED_EVAL_RUN_ID`,
 `SAVED_EVAL_CANDIDATE_RUN`, `SAVED_EVAL_SOURCE_COMMIT` and
 `SAVED_EVAL_SOURCE_SHA256`. Upload the source archive to
 `/inputs/$SAVED_EVAL_RUN_ID/source.tar.gz` on the `mhcflurry-230-final-weights`
-volume. From a clean extraction, use runplz 5.0.0 and a fresh local directory
-for each submission.
+volume. From a clean extraction, use `runplz>=5.32.0,<6`
+(`pip install "mhcflurry[cloud]"`) and a fresh local directory for each submission.
 
 ```shell
 runplz modal --detach scripts/training/launch_saved_candidate_evaluation_modal.py \

@@ -9,7 +9,15 @@ import sys
 import threading
 import time
 
-from runplz import App, Image, ModalConfig
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mhcflurry.cloud_training import (
+    MODAL_EXTRA_PIP_PACKAGES,
+    build_cloud_app,
+    build_training_image,
+)
 
 
 VOLUME = "mhcflurry-230-final-weights"
@@ -23,14 +31,16 @@ for value in (RUN_ID, CANDIDATE_RUN, EXACT_RUN):
     if value and (Path(value).name != value or value in (".", "..")):
         raise ValueError("Run IDs must be single directory names")
 
-app = App("mhcflurry-" + RUN_ID, modal_config=ModalConfig(detach=True))
-app.repo_root = Path(__file__).resolve().parents[2]
-if not (app.repo_root / "pyproject.toml").is_file():
-    raise ValueError("Launch from a complete clean source archive")
-image = (Image.from_registry("pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime")
-         .apt_install("python-is-python3", "bzip2", "build-essential", "git")
-         .pip_install("runplz==5.0.0", "pyarrow", "pypdf", "reportlab")
-         .pip_install_local_dir(".", editable=True))
+app = build_cloud_app(
+    "mhcflurry-" + RUN_ID,
+    repo_root=REPO_ROOT,
+    modal_detach=True,
+    include_all_backends=False,
+)
+image = build_training_image(
+    apt_packages=("python-is-python3", "bzip2", "build-essential", "git"),
+    pip_packages=MODAL_EXTRA_PIP_PACKAGES,
+)
 
 
 @app.function(

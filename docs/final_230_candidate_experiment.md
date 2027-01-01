@@ -13,8 +13,12 @@ by that correction.
 
 ## Launch on Modal
 
-The maintained launcher uses runplz 5.0.0 and a persistent Modal volume.
-Set `RUNPLZ_MIN_DISK=none` because Modal has no per-function disk setting.
+The maintained launcher uses `runplz>=5.32.0,<6` (`pip install "mhcflurry[cloud]"`)
+and a persistent Modal volume. You can invoke it through
+`scripts/release/retrain_evaluate_deploy.sh --backend modal --detach --modal-volume ... --confirm-provision`
+or directly with `runplz modal --detach` below. Setting `RUNPLZ_BACKEND=modal`
+or `RUNPLZ_MIN_DISK=none` clears the disk floor because Modal has no
+per-function disk setting.
 Use a new run directory and workflow identifier for each independent experiment.
 Give each submission its own local `--outputs-dir`, including when resuming.
 

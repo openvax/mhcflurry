@@ -28,8 +28,11 @@ experiments belong in gitignored `jobs/`.
   **`run_release_processing_ablations.sh`** run the small, paired parity panels
   described in the neural hyperparameter audit before a full release retrain.
 - **`launch_pan_allele_training_remote.py`** transports the same stages through
-  runplz. Use it directly only when debugging transport; normal remote releases
-  should use `scripts/release/retrain_evaluate_deploy.sh`.
+  `runplz>=5.32.0,<6` across Brev, GCP, AWS, Modal, Slurm, SSH, and local
+  Docker using shared helpers in `mhcflurry.cloud_training`
+  (`pip install "mhcflurry[cloud]"`). Use `mhcflurry train cloud-backends` to
+  inspect backend readiness, `runplz plan` to preview placement offline, and
+  `scripts/release/retrain_evaluate_deploy.sh` for end-to-end release runs.
 - **`modal_run_monitor.py`** provides maintained UTF-8-strict status JSON
   polling, per-event notification deduplication, and idempotent Modal app
   stop/timeout-resume guards for multi-window remote runs.

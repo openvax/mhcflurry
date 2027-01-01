@@ -15,14 +15,38 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Implementation engine for mhcflurry train pan-allele-release.
+End-to-end pan-allele retraining, evaluation, plotting, and optional deployment.
 
 Usage:
-  mhcflurry train pan-allele-release \
+  scripts/release/retrain_evaluate_deploy.sh \
       --run-dir /path/to/release-run \
       --release 2.3.0 \
-      [--backend local|brev-existing|brev-provision|ssh] \
+      [--backend local|ssh|brev-existing|brev-provision|gcp|aws|modal|slurm] \
+      [--confirm-provision] [--detach] \
       [--release-profile full|final-2.3.0-candidate|final-2.3.0-candidate-v2|fast-8xa100|minimal-processing|fast-minimal] \
+      [--gpu A100[,H100,...]] [--min-gpus 4] [--min-gpu-memory 35] \
+      [--min-cpu 32] [--min-memory 300] [--min-disk 1000|none] \
+      [--local-nvme-gb GB] [--timeout-seconds 86400] \
+      [--max-runtime-seconds N] [--on-finish delete|stop|leave] \
+      [--container-image pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime] \
+      [--gcp-project PROJECT --gcp-zone ZONE] [--gcp-fallback-zones Z1,Z2] \
+      [--gcp-machine-type TYPE] [--gcp-accelerator TYPE] \
+      [--gcp-spot] [--gcp-spot-fallback-to-on-demand] \
+      [--gcp-capacity-wait-seconds N] [--gcp-network NET] [--gcp-subnet SUBNET] \
+      [--gcp-no-address] [--gcp-service-account EMAIL] \
+      [--gcp-outputs-uri gs://BUCKET/PREFIX] [--gcp-discard-outputs] \
+      [--worker-lifetime-seconds N] \
+      [--aws-region REGION --aws-key-name KEY] [--aws-ssh-key-path PATH] \
+      [--aws-instance-type TYPE] [--aws-subnet-id ID] \
+      [--aws-security-group-id ID] [--aws-iam-instance-profile NAME] \
+      [--aws-spot] \
+      [--modal-volume NAME] [--modal-release-out /out/runs/NAME] \
+      [--slurm-host HOST] [--slurm-partition PART] [--slurm-gpu-partition PART] \
+      [--slurm-account ACCT] [--slurm-qos QOS] [--slurm-gpu-qos QOS] \
+      [--slurm-gres GRES] [--slurm-runtime apptainer|singularity|docker|host] \
+      [--slurm-work-dir DIR] [--slurm-sif-cache-dir DIR] \
+      [--slurm-bind-paths P1,P2] \
+      [--archive-bucket gs://BUCKET] [--archive-name NAME] [--archive-region REGION] \
       [--random-seed 42] \
       [--minibatch-size 128] \
       [--affinity-minibatch-size 128] \
@@ -70,31 +94,63 @@ Usage:
       [--deploy-mode none|dry-run|draft|publish]
 
 Backends:
-  local          Run scripts/training/pan_allele_release_full.sh here.
-  brev-existing  Run on a named existing Brev instance. Requires
-                 --brev-instance. A missing instance is an error.
-  brev-provision Provision a named Brev instance if it does not exist, then run
-                 the same remote training job. If --brev-instance is omitted,
-                 this script generates a run-specific name. By default runplz
-                 chooses an A100 machine matching the launcher resource
-                 requirements; pass --brev-instance-type to pin a specific
-                 Brev shape for reproducibility or price control. The release
-                 wrapper owns artifact sync and cleanup; runplz is asked to
-                 leave the instance up until those steps finish.
-                 --brev-provider is a convenience alias for common release
-                 shapes: auto delegates to runplz price/availability selection,
-                 gcp pins the old 4xA100 GCP shape, and denvr / denvr-80gb pin
-                 the cheaper 8xA100 Denvr shapes when available.
-  ssh            Run on a specific remote host, then rsync the run directory
-                 back. Requires --remote, --remote-repo, and --remote-run-dir.
-                 Authentication is whatever your local ssh/rsync configuration
-                 uses, typically SSH keys or an SSH config Host entry.
+  Existing machines (no cloud resource creation):
+    local          Run scripts/training/pan_allele_release_full.sh here.
+    ssh            Run in a specific remote checkout over SSH and rsync outputs
+                   back. Requires --remote, --remote-repo, and --remote-run-dir.
+                   Uses your local ssh/rsync config and verifies remote git
+                   provenance before training.
+    brev-existing  Run on an already-existing named Brev instance via runplz.
+                   Requires --brev-instance. A missing instance is an error.
 
-Remote output:
-  --no-sync-remote-output intentionally leaves newly trained artifacts on the
-  remote machine. It is a training-only mode and therefore requires
-  --skip-eval, --skip-plots, and --deploy-mode none. SSH and Brev artifacts are
-  still provenance-validated remotely before this command succeeds.
+  Provisioned cloud backends (require --confirm-provision on live runs):
+    brev-provision Select or create a Brev GPU instance via runplz, run
+                   training, sync artifacts, then apply --on-finish /
+                   --brev-on-finish (default: stop). If --brev-instance is
+                   omitted, generates a run-specific name. --brev-provider
+                   (auto|gcp|denvr|denvr-80gb) or --brev-instance-type can pin
+                   a Brev shape.
+    gcp            Provision a Google Cloud Compute Engine GPU VM via
+                   `runplz gcp`, collect outputs into --run-dir, and apply
+                   --on-finish (default: delete). Requires --gcp-project and
+                   --gcp-zone. Supports --detach (with --gcp-outputs-uri or
+                   --gcp-discard-outputs), --gcp-spot, --gcp-fallback-zones,
+                   and --worker-lifetime-seconds.
+    aws            Provision an AWS EC2 GPU instance via `runplz aws`, collect
+                   outputs into --run-dir, and apply --on-finish (default:
+                   delete). Requires --aws-region and --aws-key-name.
+    modal          Run in a managed Modal GPU container via `runplz modal`.
+                   Automatically clears --min-disk (unsupported by Modal).
+                   Supports --detach with --modal-volume (mounted at /out) and
+                   optional --modal-release-out for resumable 24-hour windows.
+
+  HPC batch scheduler:
+    slurm          Submit an sbatch job locally or over SSH (--slurm-host) via
+                   `runplz slurm` (rootless Apptainer by default) and collect
+                   outputs into --run-dir. Supports --detach, --slurm-partition,
+                   --slurm-gpu-partition, --slurm-account, --slurm-qos,
+                   --slurm-gres, and --slurm-runtime.
+
+Provisioning safety & discovery:
+  Run `mhcflurry train cloud-backends` or `runplz doctor` to inspect local CLI
+  tools and credentials offline, and pass `--dry-run` (or `runplz plan`) to
+  preview commands and resource requests without launching compute.
+  Live runs on provisioned cloud backends (`brev-provision`, `gcp`, `aws`,
+  `modal`) require explicit opt-in via `--confirm-provision` (or
+  `MHCFLURRY_CONFIRM_PROVISION=1`) so multi-GPU cloud spend is never accidental.
+  Install cloud support with `pip install 'mhcflurry[cloud]'` (runplz>=5.32.0,<6).
+
+Remote output & detached runs:
+  All attached remote backends produce a complete local --run-dir that
+  evaluation, plotting, and deployment validation consume unchanged.
+  With `--detach` (gcp, modal, slurm), the workflow submits the remote job,
+  prints `runplz status` / `tail` / `collect` commands, and exits without
+  running local post-steps. `--deploy-mode` must remain `none` with `--detach`.
+  `--no-sync-remote-output` (ssh and brev-* only) intentionally leaves newly
+  trained artifacts on the remote machine; it requires `--skip-eval`,
+  `--skip-plots`, and `--deploy-mode none`.
+  Pass `--archive-bucket gs://BUCKET` to publish the completed local run
+  directory to a verified GCS experiment archive via `runplz experiments publish`.
 
 Release profiles:
   full                Default. Train all release processing artifacts on the
@@ -218,8 +274,37 @@ require_clean_runplz() {
     "${runplz_python[@]}" \
         "$SCRIPT_DIR/validate_runplz_provenance.py" \
         --executable "$runplz_executable" \
-        --required-version "$RUNPLZ_REQUIRED_VERSION" || \
-        die "runplz $RUNPLZ_REQUIRED_VERSION from PyPI or a clean checkout is required"
+        --min-version "$RUNPLZ_MIN_VERSION" || \
+        die "runplz >=$RUNPLZ_MIN_VERSION (<6) from PyPI or a clean checkout is required (install with: pip install 'mhcflurry[cloud]')"
+}
+
+is_provisioned_cloud_backend() {
+    case "$1" in
+        brev-provision|gcp|aws|modal) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+require_provision_confirmation() {
+    if ! is_provisioned_cloud_backend "$BACKEND"; then
+        return 0
+    fi
+    local will_provision=0
+    if [ "$SKIP_TRAIN" != "1" ]; then
+        will_provision=1
+    elif [ "$BACKEND" = "brev-provision" ] && [ "$SKIP_EVAL" != "1" ]; then
+        will_provision=1
+    fi
+    if [ "$will_provision" != "1" ]; then
+        return 0
+    fi
+    if [ "$DRY_RUN" = "1" ]; then
+        note "Dry-run preview: live runs on --backend $BACKEND require --confirm-provision."
+        return 0
+    fi
+    if [ "$CONFIRM_PROVISION" != "1" ]; then
+        die "Refusing to provision cloud compute on --backend $BACKEND without explicit opt-in (requested gpu=$CLOUD_GPU x$CLOUD_MIN_GPUS, cpu>=$CLOUD_MIN_CPU, mem>=${CLOUD_MIN_MEMORY}GB, disk=${CLOUD_MIN_DISK}, on_finish=${CLOUD_ON_FINISH:-managed}). Re-run with --dry-run to preview or add --confirm-provision (or MHCFLURRY_CONFIRM_PROVISION=1) to launch."
+    fi
 }
 
 validate_release_provenance() {
@@ -1847,45 +1932,18 @@ apply_brev_cleanup() {
     esac
 }
 
-run_brev_training() {
-    local auto_create=$1
-    if [ "$DRY_RUN" != "1" ]; then
-        require_command runplz
-        require_clean_runplz
+build_runplz_common_env() {
+    local run_release_eval=$1
+    local run_release_plots=$2
+    local remote_paper_scores_dir=$3
+    local remote_paper_artifacts_dir=$4
+    local remote_paper_multiallelic_predictions=$5
+    local remote_paper_monoallelic_predictions=$6
+    local effective_min_disk=$CLOUD_MIN_DISK
+    if [ "$BACKEND" = "modal" ]; then
+        effective_min_disk=none
     fi
-    run_cmd mkdir -p "$RUN_DIR"
-    local runplz_on_finish=leave
-    local run_release_eval=0
-    local run_release_plots=0
-    local run_remote_paper_postprocess=0
-    if [ "$SKIP_EVAL" != "1" ]; then
-        if [ -n "$DATA_DIR" ]; then
-            note "Custom DATA_DIR is local to this wrapper; evaluation will run after Brev sync."
-        else
-            run_release_eval=1
-        fi
-    fi
-    if [ "$SKIP_PLOTS" != "1" ]; then
-        if paper_figure_inputs_requested; then
-            note "Paper-figure inputs are local to this wrapper; plotting will run in a Brev postprocess after sync."
-            run_remote_paper_postprocess=1
-        elif [ "$run_release_eval" = "1" ]; then
-            run_release_plots=1
-        fi
-    fi
-    BREV_EXPECT_REMOTE_EVAL=$run_release_eval
-    BREV_EXPECT_REMOTE_PLOTS=$run_release_plots
-    local remote_paper_scores_dir=
-    local remote_paper_artifacts_dir=
-    local remote_paper_multiallelic_predictions=
-    local remote_paper_monoallelic_predictions=
-    if [ "$run_release_plots" = "1" ]; then
-        remote_paper_scores_dir=$PAPER_FIGURES_SCORES_DIR
-        remote_paper_artifacts_dir=$PAPER_FIGURES_ARTIFACTS_DIR
-        remote_paper_multiallelic_predictions=$PAPER_FIGURES_MULTIALLELIC_PREDICTIONS
-        remote_paper_monoallelic_predictions=$PAPER_FIGURES_MONOALLELIC_PREDICTIONS
-    fi
-    local runplz_env=(
+    RUNPLZ_COMMON_ENV=(
         "MHCFLURRY_OUT=$RUN_DIR"
         "REPO=$REPO"
         "MHCFLURRY_RELEASE_RECIPE=$MHCFLURRY_RELEASE_RECIPE"
@@ -1950,6 +2008,210 @@ run_brev_training() {
         "MHCFLURRY_RELEASE_WORKFLOW_ID=$WORKFLOW_RUN_ID"
         "MHCFLURRY_RELEASE_GIT_COMMIT=$RELEASE_GIT_COMMIT"
         "MHCFLURRY_RELEASE_VERSION=$RELEASE"
+        "RUNPLZ_GPU=$CLOUD_GPU"
+        "RUNPLZ_NUM_GPUS=$CLOUD_MIN_GPUS"
+        "RUNPLZ_MIN_GPU_MEMORY=$CLOUD_MIN_GPU_MEMORY"
+        "RUNPLZ_MIN_CPU=$CLOUD_MIN_CPU"
+        "RUNPLZ_MIN_MEMORY=$CLOUD_MIN_MEMORY"
+        "RUNPLZ_MIN_DISK=$effective_min_disk"
+        "RUNPLZ_TIMEOUT_SECONDS=$CLOUD_TIMEOUT_SECONDS"
+        "RUNPLZ_IMAGE=$CLOUD_CONTAINER_IMAGE"
+    )
+    if [ -n "$CLOUD_LOCAL_NVME_GB" ]; then
+        RUNPLZ_COMMON_ENV+=("RUNPLZ_LOCAL_NVME_GB=$CLOUD_LOCAL_NVME_GB")
+    fi
+}
+
+run_runplz_cloud_training() {
+    local target_backend=$BACKEND
+    if [ "$DRY_RUN" != "1" ]; then
+        require_command runplz
+        require_clean_runplz
+    fi
+    run_cmd mkdir -p "$RUN_DIR"
+    local run_release_eval=0
+    local run_release_plots=0
+    if [ "$SKIP_EVAL" != "1" ]; then
+        if [ -n "$DATA_DIR" ]; then
+            note "Custom DATA_DIR is local to this wrapper; evaluation will run locally after runplz collects outputs."
+        else
+            run_release_eval=1
+        fi
+    fi
+    if [ "$SKIP_PLOTS" != "1" ]; then
+        if paper_figure_inputs_requested; then
+            note "Paper-figure inputs are local to this wrapper; plotting will run locally after runplz collects outputs."
+        elif [ "$run_release_eval" = "1" ]; then
+            run_release_plots=1
+        fi
+    fi
+
+    build_runplz_common_env \
+        "$run_release_eval" \
+        "$run_release_plots" \
+        "" "" "" ""
+    local runplz_env=(
+        "${RUNPLZ_COMMON_ENV[@]}"
+        "RUNPLZ_BACKEND=$target_backend"
+    )
+    local runplz_cmd=(
+        runplz "$target_backend"
+        --outputs-dir "$RUN_DIR"
+        --log-file "$RUN_DIR/runplz-driver.log"
+    )
+    case "$target_backend" in
+        gcp)
+            runplz_env+=(
+                "RUNPLZ_GCP_PROJECT=$GCP_PROJECT"
+                "RUNPLZ_GCP_ZONE=$GCP_ZONE"
+                "RUNPLZ_GCP_ON_FINISH=$CLOUD_ON_FINISH"
+                "RUNPLZ_GCP_SPOT=$GCP_SPOT"
+                "RUNPLZ_GCP_SPOT_FALLBACK_TO_ON_DEMAND=$GCP_SPOT_FALLBACK_TO_ON_DEMAND"
+                "RUNPLZ_GCP_NO_ADDRESS=$GCP_NO_ADDRESS"
+                "RUNPLZ_GCP_DETACH=$DETACH"
+                "RUNPLZ_GCP_DISCARD_OUTPUTS=$GCP_DISCARD_OUTPUTS"
+                "RUNPLZ_GCP_CAPACITY_WAIT_SECONDS=$GCP_CAPACITY_WAIT_SECONDS"
+            )
+            [ -n "$GCP_FALLBACK_ZONES" ] && runplz_env+=("RUNPLZ_GCP_FALLBACK_ZONES=$GCP_FALLBACK_ZONES")
+            [ -n "$GCP_MACHINE_TYPE" ] && runplz_env+=("RUNPLZ_GCP_MACHINE_TYPE=$GCP_MACHINE_TYPE")
+            [ -n "$GCP_ACCELERATOR" ] && runplz_env+=("RUNPLZ_GCP_ACCELERATOR=$GCP_ACCELERATOR")
+            [ -n "$GCP_NETWORK" ] && runplz_env+=("RUNPLZ_GCP_NETWORK=$GCP_NETWORK")
+            [ -n "$GCP_SUBNET" ] && runplz_env+=("RUNPLZ_GCP_SUBNET=$GCP_SUBNET")
+            [ -n "$GCP_SERVICE_ACCOUNT" ] && runplz_env+=("RUNPLZ_GCP_SERVICE_ACCOUNT=$GCP_SERVICE_ACCOUNT")
+            [ -n "$CLOUD_MAX_RUNTIME_SECONDS" ] && runplz_env+=("RUNPLZ_GCP_MAX_RUNTIME_SECONDS=$CLOUD_MAX_RUNTIME_SECONDS")
+            [ -n "$GCP_OUTPUTS_URI" ] && runplz_env+=("RUNPLZ_OUTPUT_URI=$GCP_OUTPUTS_URI")
+            if [ -n "$WORKER_LIFETIME_SECONDS" ]; then
+                runplz_cmd+=(--worker-lifetime-seconds "$WORKER_LIFETIME_SECONDS")
+            fi
+            ;;
+        aws)
+            runplz_env+=(
+                "RUNPLZ_AWS_REGION=$AWS_REGION"
+                "RUNPLZ_AWS_KEY_NAME=$AWS_KEY_NAME"
+                "RUNPLZ_AWS_ON_FINISH=$CLOUD_ON_FINISH"
+                "RUNPLZ_AWS_SPOT=$AWS_SPOT"
+            )
+            [ -n "$AWS_SSH_KEY_PATH" ] && runplz_env+=("RUNPLZ_AWS_SSH_KEY_PATH=$AWS_SSH_KEY_PATH")
+            [ -n "$AWS_INSTANCE_TYPE" ] && runplz_env+=("RUNPLZ_AWS_INSTANCE_TYPE=$AWS_INSTANCE_TYPE")
+            [ -n "$AWS_SUBNET_ID" ] && runplz_env+=("RUNPLZ_AWS_SUBNET_ID=$AWS_SUBNET_ID")
+            [ -n "$AWS_SECURITY_GROUP_ID" ] && runplz_env+=("RUNPLZ_AWS_SECURITY_GROUP_ID=$AWS_SECURITY_GROUP_ID")
+            [ -n "$AWS_IAM_INSTANCE_PROFILE" ] && runplz_env+=("RUNPLZ_AWS_IAM_INSTANCE_PROFILE=$AWS_IAM_INSTANCE_PROFILE")
+            [ -n "$CLOUD_MAX_RUNTIME_SECONDS" ] && runplz_env+=("RUNPLZ_AWS_MAX_RUNTIME_SECONDS=$CLOUD_MAX_RUNTIME_SECONDS")
+            ;;
+        modal)
+            runplz_env+=("RUNPLZ_MODAL_DETACH=$DETACH")
+            [ -n "$MODAL_VOLUME" ] && runplz_env+=("RUNPLZ_OUTPUT_VOLUME=$MODAL_VOLUME")
+            [ -n "$MODAL_RELEASE_OUT" ] && runplz_env+=("MHCFLURRY_RELEASE_OUT=$MODAL_RELEASE_OUT")
+            ;;
+        slurm)
+            runplz_env+=(
+                "RUNPLZ_SLURM_RUNTIME=$SLURM_RUNTIME"
+                "RUNPLZ_SLURM_DETACH=$DETACH"
+            )
+            [ -n "$SLURM_HOST" ] && runplz_env+=("RUNPLZ_SLURM_HOST=$SLURM_HOST")
+            [ -n "$SLURM_PARTITION" ] && runplz_env+=("RUNPLZ_SLURM_PARTITION=$SLURM_PARTITION")
+            [ -n "$SLURM_GPU_PARTITION" ] && runplz_env+=("RUNPLZ_SLURM_GPU_PARTITION=$SLURM_GPU_PARTITION")
+            [ -n "$SLURM_ACCOUNT" ] && runplz_env+=("RUNPLZ_SLURM_ACCOUNT=$SLURM_ACCOUNT")
+            [ -n "$SLURM_QOS" ] && runplz_env+=("RUNPLZ_SLURM_QOS=$SLURM_QOS")
+            [ -n "$SLURM_GPU_QOS" ] && runplz_env+=("RUNPLZ_SLURM_GPU_QOS=$SLURM_GPU_QOS")
+            [ -n "$SLURM_GRES" ] && runplz_env+=("RUNPLZ_SLURM_GRES=$SLURM_GRES")
+            [ -n "$SLURM_WORK_DIR" ] && runplz_env+=("RUNPLZ_SLURM_WORK_DIR=$SLURM_WORK_DIR")
+            [ -n "$SLURM_SIF_CACHE_DIR" ] && runplz_env+=("RUNPLZ_SLURM_SIF_CACHE_DIR=$SLURM_SIF_CACHE_DIR")
+            [ -n "$SLURM_BIND_PATHS" ] && runplz_env+=("RUNPLZ_SLURM_BIND_PATHS=$SLURM_BIND_PATHS")
+            if [ -n "$SLURM_HOST" ]; then
+                runplz_cmd+=(--host "$SLURM_HOST")
+            fi
+            ;;
+    esac
+    if [ "$DETACH" = "1" ]; then
+        runplz_cmd+=(--detach)
+    fi
+    runplz_cmd+=("$REPO/scripts/training/launch_pan_allele_training_remote.py")
+
+    if [ "$DRY_RUN" = "1" ]; then
+        note "Offline placement preview: runplz plan $target_backend $REPO/scripts/training/launch_pan_allele_training_remote.py --json"
+    fi
+    run_logged_step "train_${target_backend}" env "${runplz_env[@]}" "${runplz_cmd[@]}"
+
+    if [ "$DETACH" = "1" ]; then
+        DETACHED_SUBMITTED=1
+        note "Detached $target_backend submission complete. Follow and collect outputs with:"
+        note "  runplz status  --outputs-dir $RUN_DIR"
+        note "  runplz tail -f --outputs-dir $RUN_DIR"
+        note "  runplz collect --outputs-dir $RUN_DIR"
+        if [ "$target_backend" = "modal" ] && [ -n "$MODAL_VOLUME" ] && [ -n "$MODAL_RELEASE_OUT" ]; then
+            note "Persistent Modal path: $MODAL_VOLUME:$MODAL_RELEASE_OUT (recorded in mhcflurry_release_out.txt)."
+        fi
+        note "After collecting outputs into $RUN_DIR, run local evaluation/plots/deployment with:"
+        note "  scripts/release/retrain_evaluate_deploy.sh --run-dir $RUN_DIR --release $RELEASE --backend local --skip-train"
+        return 0
+    fi
+
+    if [ "$DRY_RUN" = "1" ]; then
+        if [ "$run_release_eval" = "1" ]; then
+            REMOTE_EVAL_DONE=1
+        fi
+        if [ "$run_release_plots" = "1" ]; then
+            REMOTE_PLOTS_DONE=1
+        fi
+        return 0
+    fi
+
+    if [ "$run_release_eval" = "1" ] && [ -d "$RUN_DIR/eval_comparison" ]; then
+        REMOTE_EVAL_DONE=1
+    fi
+    if [ "$run_release_plots" = "1" ] && [ -d "$RUN_DIR/eval_comparison/plots" ]; then
+        REMOTE_PLOTS_DONE=1
+    fi
+}
+
+run_brev_training() {
+    local auto_create=$1
+    if [ "$DRY_RUN" != "1" ]; then
+        require_command runplz
+        require_clean_runplz
+    fi
+    run_cmd mkdir -p "$RUN_DIR"
+    local runplz_on_finish=leave
+    local run_release_eval=0
+    local run_release_plots=0
+    local run_remote_paper_postprocess=0
+    if [ "$SKIP_EVAL" != "1" ]; then
+        if [ -n "$DATA_DIR" ]; then
+            note "Custom DATA_DIR is local to this wrapper; evaluation will run after Brev sync."
+        else
+            run_release_eval=1
+        fi
+    fi
+    if [ "$SKIP_PLOTS" != "1" ]; then
+        if paper_figure_inputs_requested; then
+            note "Paper-figure inputs are local to this wrapper; plotting will run in a Brev postprocess after sync."
+            run_remote_paper_postprocess=1
+        elif [ "$run_release_eval" = "1" ]; then
+            run_release_plots=1
+        fi
+    fi
+    BREV_EXPECT_REMOTE_EVAL=$run_release_eval
+    BREV_EXPECT_REMOTE_PLOTS=$run_release_plots
+    local remote_paper_scores_dir=
+    local remote_paper_artifacts_dir=
+    local remote_paper_multiallelic_predictions=
+    local remote_paper_monoallelic_predictions=
+    if [ "$run_release_plots" = "1" ]; then
+        remote_paper_scores_dir=$PAPER_FIGURES_SCORES_DIR
+        remote_paper_artifacts_dir=$PAPER_FIGURES_ARTIFACTS_DIR
+        remote_paper_multiallelic_predictions=$PAPER_FIGURES_MULTIALLELIC_PREDICTIONS
+        remote_paper_monoallelic_predictions=$PAPER_FIGURES_MONOALLELIC_PREDICTIONS
+    fi
+    build_runplz_common_env \
+        "$run_release_eval" \
+        "$run_release_plots" \
+        "$remote_paper_scores_dir" \
+        "$remote_paper_artifacts_dir" \
+        "$remote_paper_multiallelic_predictions" \
+        "$remote_paper_monoallelic_predictions"
+    local runplz_env=(
+        "${RUNPLZ_COMMON_ENV[@]}"
         "RUNPLZ_BREV_AUTO_CREATE=$auto_create"
         "RUNPLZ_BREV_ON_FINISH=$runplz_on_finish"
         "RUNPLZ_BREV_INSTANCE_TYPE_FALLBACK_COUNT=$BREV_INSTANCE_TYPE_FALLBACK_COUNT"
@@ -2059,7 +2321,62 @@ BREV_INSTANCE_TYPE="${RUNPLZ_BREV_INSTANCE_TYPE:-${BREV_INSTANCE_TYPE:-}}"
 DEFAULT_BREV_PROVISION_INSTANCE_TYPE="${DEFAULT_BREV_PROVISION_INSTANCE_TYPE:-}"
 BREV_CONTAINER_IMAGE="${BREV_CONTAINER_IMAGE:-pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime}"
 BREV_MAX_RUNTIME_SECONDS="${RUNPLZ_BREV_MAX_RUNTIME_SECONDS:-${BREV_MAX_RUNTIME_SECONDS:-}}"
-RUNPLZ_REQUIRED_VERSION="5.0.0"
+RUNPLZ_MIN_VERSION="5.32.0"
+CONFIRM_PROVISION="${MHCFLURRY_CONFIRM_PROVISION:-0}"
+DETACH=0
+DETACHED_SUBMITTED=0
+CLOUD_GPU="${RUNPLZ_GPU:-A100}"
+CLOUD_MIN_GPUS="${RUNPLZ_NUM_GPUS:-4}"
+CLOUD_MIN_GPU_MEMORY="${RUNPLZ_MIN_GPU_MEMORY:-35}"
+CLOUD_MIN_CPU="${RUNPLZ_MIN_CPU:-32}"
+CLOUD_MIN_MEMORY="${RUNPLZ_MIN_MEMORY:-300}"
+CLOUD_MIN_DISK="${RUNPLZ_MIN_DISK:-1000}"
+CLOUD_LOCAL_NVME_GB="${RUNPLZ_LOCAL_NVME_GB:-}"
+CLOUD_TIMEOUT_SECONDS="${RUNPLZ_TIMEOUT_SECONDS:-86400}"
+CLOUD_MAX_RUNTIME_SECONDS="${RUNPLZ_MAX_RUNTIME_SECONDS:-}"
+CLOUD_ON_FINISH=""
+CLOUD_CONTAINER_IMAGE="${RUNPLZ_IMAGE:-$BREV_CONTAINER_IMAGE}"
+GCP_PROJECT="${RUNPLZ_GCP_PROJECT:-}"
+GCP_ZONE="${RUNPLZ_GCP_ZONE:-}"
+GCP_FALLBACK_ZONES="${RUNPLZ_GCP_FALLBACK_ZONES:-}"
+GCP_MACHINE_TYPE="${RUNPLZ_GCP_MACHINE_TYPE:-}"
+GCP_ACCELERATOR="${RUNPLZ_GCP_ACCELERATOR:-}"
+GCP_NETWORK="${RUNPLZ_GCP_NETWORK:-}"
+GCP_SUBNET="${RUNPLZ_GCP_SUBNET:-}"
+GCP_NO_ADDRESS="${RUNPLZ_GCP_NO_ADDRESS:-0}"
+GCP_SERVICE_ACCOUNT="${RUNPLZ_GCP_SERVICE_ACCOUNT:-}"
+GCP_SPOT="${RUNPLZ_GCP_SPOT:-0}"
+GCP_SPOT_FALLBACK_TO_ON_DEMAND="${RUNPLZ_GCP_SPOT_FALLBACK_TO_ON_DEMAND:-0}"
+GCP_CAPACITY_WAIT_SECONDS="${RUNPLZ_GCP_CAPACITY_WAIT_SECONDS:-0}"
+GCP_OUTPUTS_URI="${RUNPLZ_OUTPUT_URI:-}"
+GCP_DISCARD_OUTPUTS="${RUNPLZ_GCP_DISCARD_OUTPUTS:-0}"
+WORKER_LIFETIME_SECONDS="${RUNPLZ_WORKER_LIFETIME_SECONDS:-}"
+AWS_REGION="${RUNPLZ_AWS_REGION:-}"
+AWS_KEY_NAME="${RUNPLZ_AWS_KEY_NAME:-}"
+AWS_SSH_KEY_PATH="${RUNPLZ_AWS_SSH_KEY_PATH:-}"
+AWS_INSTANCE_TYPE="${RUNPLZ_AWS_INSTANCE_TYPE:-}"
+AWS_SUBNET_ID="${RUNPLZ_AWS_SUBNET_ID:-}"
+AWS_SECURITY_GROUP_ID="${RUNPLZ_AWS_SECURITY_GROUP_ID:-}"
+AWS_IAM_INSTANCE_PROFILE="${RUNPLZ_AWS_IAM_INSTANCE_PROFILE:-}"
+AWS_SPOT="${RUNPLZ_AWS_SPOT:-0}"
+MODAL_VOLUME="${RUNPLZ_OUTPUT_VOLUME:-}"
+MODAL_RELEASE_OUT="${MHCFLURRY_RELEASE_OUT:-}"
+SLURM_HOST="${RUNPLZ_SLURM_HOST:-}"
+SLURM_PARTITION="${RUNPLZ_SLURM_PARTITION:-}"
+SLURM_GPU_PARTITION="${RUNPLZ_SLURM_GPU_PARTITION:-}"
+SLURM_ACCOUNT="${RUNPLZ_SLURM_ACCOUNT:-}"
+SLURM_QOS="${RUNPLZ_SLURM_QOS:-}"
+SLURM_GPU_QOS="${RUNPLZ_SLURM_GPU_QOS:-}"
+SLURM_GRES="${RUNPLZ_SLURM_GRES:-}"
+SLURM_RUNTIME="${RUNPLZ_SLURM_RUNTIME:-apptainer}"
+SLURM_WORK_DIR="${RUNPLZ_SLURM_WORK_DIR:-}"
+SLURM_SIF_CACHE_DIR="${RUNPLZ_SLURM_SIF_CACHE_DIR:-}"
+SLURM_BIND_PATHS="${RUNPLZ_SLURM_BIND_PATHS:-}"
+ARCHIVE_BUCKET="${RUNPLZ_EXPERIMENT_ARCHIVE_BUCKET:-}"
+ARCHIVE_NAME="${RUNPLZ_EXPERIMENT_ARCHIVE_NAME:-}"
+ARCHIVE_REGION="${RUNPLZ_EXPERIMENT_ARCHIVE_REGION:-}"
+REMOTE_EVAL_DONE=0
+REMOTE_PLOTS_DONE=0
 BREV_INSTANCE_TYPE_FALLBACK_COUNT="${RUNPLZ_BREV_INSTANCE_TYPE_FALLBACK_COUNT:-3}"
 BREV_EXCLUDE_PROVIDERS="${RUNPLZ_BREV_EXCLUDE_PROVIDERS:-oci}"
 BREV_STOP_FAILURE_ACTION_EXPLICIT=0
@@ -2238,6 +2555,219 @@ while [ $# -gt 0 ]; do
             ;;
         --brev-container-image)
             BREV_CONTAINER_IMAGE=$2
+            CLOUD_CONTAINER_IMAGE=$2
+            shift 2
+            ;;
+        --container-image)
+            CLOUD_CONTAINER_IMAGE=$2
+            BREV_CONTAINER_IMAGE=$2
+            shift 2
+            ;;
+        --confirm-provision)
+            CONFIRM_PROVISION=1
+            shift
+            ;;
+        --detach)
+            DETACH=1
+            shift
+            ;;
+        --gpu)
+            CLOUD_GPU=$2
+            shift 2
+            ;;
+        --min-gpus)
+            CLOUD_MIN_GPUS=$2
+            shift 2
+            ;;
+        --min-gpu-memory)
+            CLOUD_MIN_GPU_MEMORY=$2
+            shift 2
+            ;;
+        --min-cpu)
+            CLOUD_MIN_CPU=$2
+            shift 2
+            ;;
+        --min-memory)
+            CLOUD_MIN_MEMORY=$2
+            shift 2
+            ;;
+        --min-disk)
+            CLOUD_MIN_DISK=$2
+            shift 2
+            ;;
+        --local-nvme-gb)
+            CLOUD_LOCAL_NVME_GB=$2
+            shift 2
+            ;;
+        --timeout-seconds)
+            CLOUD_TIMEOUT_SECONDS=$2
+            shift 2
+            ;;
+        --max-runtime-seconds)
+            CLOUD_MAX_RUNTIME_SECONDS=$2
+            if [ -z "$BREV_MAX_RUNTIME_SECONDS" ]; then
+                BREV_MAX_RUNTIME_SECONDS=$2
+            fi
+            shift 2
+            ;;
+        --on-finish)
+            CLOUD_ON_FINISH=$2
+            shift 2
+            ;;
+        --gcp-project)
+            GCP_PROJECT=$2
+            shift 2
+            ;;
+        --gcp-zone)
+            GCP_ZONE=$2
+            shift 2
+            ;;
+        --gcp-fallback-zones)
+            GCP_FALLBACK_ZONES=$2
+            shift 2
+            ;;
+        --gcp-machine-type)
+            GCP_MACHINE_TYPE=$2
+            shift 2
+            ;;
+        --gcp-accelerator)
+            GCP_ACCELERATOR=$2
+            shift 2
+            ;;
+        --gcp-network)
+            GCP_NETWORK=$2
+            shift 2
+            ;;
+        --gcp-subnet)
+            GCP_SUBNET=$2
+            shift 2
+            ;;
+        --gcp-no-address)
+            GCP_NO_ADDRESS=1
+            shift
+            ;;
+        --gcp-service-account)
+            GCP_SERVICE_ACCOUNT=$2
+            shift 2
+            ;;
+        --gcp-spot)
+            GCP_SPOT=1
+            shift
+            ;;
+        --gcp-spot-fallback-to-on-demand)
+            GCP_SPOT_FALLBACK_TO_ON_DEMAND=1
+            shift
+            ;;
+        --gcp-capacity-wait-seconds)
+            GCP_CAPACITY_WAIT_SECONDS=$2
+            shift 2
+            ;;
+        --gcp-outputs-uri)
+            GCP_OUTPUTS_URI=$2
+            shift 2
+            ;;
+        --gcp-discard-outputs)
+            GCP_DISCARD_OUTPUTS=1
+            shift
+            ;;
+        --worker-lifetime-seconds)
+            WORKER_LIFETIME_SECONDS=$2
+            shift 2
+            ;;
+        --aws-region)
+            AWS_REGION=$2
+            shift 2
+            ;;
+        --aws-key-name)
+            AWS_KEY_NAME=$2
+            shift 2
+            ;;
+        --aws-ssh-key-path)
+            AWS_SSH_KEY_PATH=$2
+            shift 2
+            ;;
+        --aws-instance-type)
+            AWS_INSTANCE_TYPE=$2
+            shift 2
+            ;;
+        --aws-subnet-id)
+            AWS_SUBNET_ID=$2
+            shift 2
+            ;;
+        --aws-security-group-id)
+            AWS_SECURITY_GROUP_ID=$2
+            shift 2
+            ;;
+        --aws-iam-instance-profile)
+            AWS_IAM_INSTANCE_PROFILE=$2
+            shift 2
+            ;;
+        --aws-spot)
+            AWS_SPOT=1
+            shift
+            ;;
+        --modal-volume)
+            MODAL_VOLUME=$2
+            shift 2
+            ;;
+        --modal-release-out)
+            MODAL_RELEASE_OUT=$2
+            shift 2
+            ;;
+        --slurm-host)
+            SLURM_HOST=$2
+            shift 2
+            ;;
+        --slurm-partition)
+            SLURM_PARTITION=$2
+            shift 2
+            ;;
+        --slurm-gpu-partition)
+            SLURM_GPU_PARTITION=$2
+            shift 2
+            ;;
+        --slurm-account)
+            SLURM_ACCOUNT=$2
+            shift 2
+            ;;
+        --slurm-qos)
+            SLURM_QOS=$2
+            shift 2
+            ;;
+        --slurm-gpu-qos)
+            SLURM_GPU_QOS=$2
+            shift 2
+            ;;
+        --slurm-gres)
+            SLURM_GRES=$2
+            shift 2
+            ;;
+        --slurm-runtime)
+            SLURM_RUNTIME=$2
+            shift 2
+            ;;
+        --slurm-work-dir)
+            SLURM_WORK_DIR=$2
+            shift 2
+            ;;
+        --slurm-sif-cache-dir)
+            SLURM_SIF_CACHE_DIR=$2
+            shift 2
+            ;;
+        --slurm-bind-paths)
+            SLURM_BIND_PATHS=$2
+            shift 2
+            ;;
+        --archive-bucket)
+            ARCHIVE_BUCKET=$2
+            shift 2
+            ;;
+        --archive-name)
+            ARCHIVE_NAME=$2
+            shift 2
+            ;;
+        --archive-region)
+            ARCHIVE_REGION=$2
             shift 2
             ;;
         --brev-sync-mode)
@@ -2567,18 +3097,58 @@ if [ -n "$EVAL_MAX_BENCHMARK_FILES" ]; then
             ;;
     esac
 fi
+validate_positive_integer "--min-gpus" "$CLOUD_MIN_GPUS"
+validate_positive_integer "--min-gpu-memory" "$CLOUD_MIN_GPU_MEMORY"
+validate_positive_integer "--min-cpu" "$CLOUD_MIN_CPU"
+validate_positive_integer "--min-memory" "$CLOUD_MIN_MEMORY"
+if [ "$(lowercase "$CLOUD_MIN_DISK")" != "none" ] && \
+        [ "$(lowercase "$CLOUD_MIN_DISK")" != "null" ]; then
+    validate_positive_integer "--min-disk" "$CLOUD_MIN_DISK"
+fi
+if [ -n "$CLOUD_LOCAL_NVME_GB" ]; then
+    validate_positive_integer "--local-nvme-gb" "$CLOUD_LOCAL_NVME_GB"
+fi
+validate_positive_integer "--timeout-seconds" "$CLOUD_TIMEOUT_SECONDS"
+if [ -n "$CLOUD_MAX_RUNTIME_SECONDS" ]; then
+    validate_positive_integer "--max-runtime-seconds" "$CLOUD_MAX_RUNTIME_SECONDS"
+fi
+if [ -n "$WORKER_LIFETIME_SECONDS" ]; then
+    validate_positive_integer "--worker-lifetime-seconds" "$WORKER_LIFETIME_SECONDS"
+fi
+validate_nonnegative_integer "--gcp-capacity-wait-seconds" "$GCP_CAPACITY_WAIT_SECONDS"
 case "$BACKEND" in
-    local|brev-existing|brev-provision|ssh) ;;
-    *) die "--backend must be one of: local, brev-existing, brev-provision, ssh" ;;
+    local|ssh|brev-existing|brev-provision|gcp|aws|modal|slurm) ;;
+    gcloud)
+        die "--backend gcloud is not used; use --backend gcp (matching runplz gcp)"
+        ;;
+    *)
+        die "--backend must be one of: local, ssh, brev-existing, brev-provision, gcp, aws, modal, slurm"
+        ;;
+esac
+case "$SLURM_RUNTIME" in
+    apptainer|singularity|docker|host) ;;
+    *) die "--slurm-runtime must be one of: apptainer, singularity, docker, host" ;;
 esac
 case "$DEPLOY_MODE" in
     none|dry-run|draft|publish) ;;
     *) die "--deploy-mode must be one of: none, dry-run, draft, publish" ;;
 esac
+if [ "$DETACH" = "1" ]; then
+    case "$BACKEND" in
+        gcp|modal|slurm) ;;
+        *) die "--detach is supported only for --backend gcp, modal, or slurm" ;;
+    esac
+    if [ "$DEPLOY_MODE" != "none" ]; then
+        die "--detach cannot be combined with --deploy-mode $DEPLOY_MODE; collect outputs first"
+    fi
+fi
 if [ "$SYNC_REMOTE_OUTPUT" != "1" ] && [ "$SKIP_TRAIN" != "1" ]; then
     case "$BACKEND" in
         local)
             die "--no-sync-remote-output requires a remote backend"
+            ;;
+        gcp|aws|modal|slurm)
+            die "--no-sync-remote-output applies only to ssh and brev-* backends; use --detach (gcp/modal/slurm) or let runplz collect outputs automatically"
             ;;
         ssh|brev-existing|brev-provision)
             [ "$SKIP_EVAL" = "1" ] || die \
@@ -2611,6 +3181,13 @@ if [ -n "$PAPER_FIGURES_PREPARE_COMMAND" ]; then
         die "--paper-figures-prepare-command requires --paper-figures-scores-dir or --paper-figures-*-predictions so its outputs are used"
     fi
 fi
+if [ -z "$BREV_ON_FINISH" ] && [ -n "$CLOUD_ON_FINISH" ]; then
+    case "$BACKEND" in
+        brev-existing|brev-provision)
+            BREV_ON_FINISH=$CLOUD_ON_FINISH
+            ;;
+    esac
+fi
 if [ -z "$BREV_ON_FINISH" ]; then
     case "$BACKEND" in
         brev-provision)
@@ -2625,6 +3202,22 @@ case "$BREV_ON_FINISH" in
     leave|stop|delete) ;;
     *) die "--brev-on-finish must be one of: leave, stop, delete" ;;
 esac
+if [ -z "$CLOUD_ON_FINISH" ]; then
+    case "$BACKEND" in
+        gcp|aws)
+            CLOUD_ON_FINISH=delete
+            ;;
+        brev-existing|brev-provision)
+            CLOUD_ON_FINISH=$BREV_ON_FINISH
+            ;;
+    esac
+fi
+if [ -n "$CLOUD_ON_FINISH" ]; then
+    case "$CLOUD_ON_FINISH" in
+        leave|stop|delete) ;;
+        *) die "--on-finish must be one of: leave, stop, delete" ;;
+    esac
+fi
 if [ -z "$BREV_STOP_FAILURE_ACTION" ]; then
     if [ "$SYNC_REMOTE_OUTPUT" != "1" ]; then
         # A failed stop must never fall through to deletion while the only
@@ -2696,7 +3289,36 @@ case "$BACKEND" in
         [ -n "$BREV_INSTANCE" ] || \
             die "could not derive a Brev instance name for --backend brev-provision"
         ;;
+    gcp)
+        if [ "$SKIP_TRAIN" != "1" ]; then
+            [ -n "$GCP_PROJECT" ] || \
+                die "--gcp-project (or RUNPLZ_GCP_PROJECT) is required for --backend gcp"
+            [ -n "$GCP_ZONE" ] || \
+                die "--gcp-zone (or RUNPLZ_GCP_ZONE) is required for --backend gcp"
+            if [ "$DETACH" = "1" ] && [ "$CLOUD_ON_FINISH" = "delete" ] && \
+                    [ -z "$GCP_OUTPUTS_URI" ] && [ "$GCP_DISCARD_OUTPUTS" != "1" ]; then
+                die "--backend gcp --detach with --on-finish delete requires --gcp-outputs-uri (or --gcp-discard-outputs)"
+            fi
+        fi
+        ;;
+    aws)
+        if [ "$SKIP_TRAIN" != "1" ]; then
+            [ -n "$AWS_REGION" ] || \
+                die "--aws-region (or RUNPLZ_AWS_REGION) is required for --backend aws"
+            [ -n "$AWS_KEY_NAME" ] || \
+                die "--aws-key-name (or RUNPLZ_AWS_KEY_NAME) is required for --backend aws"
+        fi
+        ;;
+    modal)
+        if [ "$SKIP_TRAIN" != "1" ] && [ "$DETACH" = "1" ] && [ -z "$MODAL_VOLUME" ]; then
+            die "--backend modal --detach requires --modal-volume (mounted at /out)"
+        fi
+        ;;
 esac
+if [ -n "$WORKER_LIFETIME_SECONDS" ] && [ "$BACKEND" != "gcp" ]; then
+    die "--worker-lifetime-seconds is supported only for --backend gcp"
+fi
+require_provision_confirmation
 
 case "$RUN_DIR" in
     /*) ;;
@@ -2734,7 +3356,28 @@ case "$BACKEND" in
         note "Brev type:     ${BREV_INSTANCE_TYPE:-runplz auto-select}"
         note "Brev image:    $BREV_CONTAINER_IMAGE"
         ;;
+    gcp)
+        note "GCP target:    project=$GCP_PROJECT zone=$GCP_ZONE${GCP_FALLBACK_ZONES:+ fallback=$GCP_FALLBACK_ZONES}"
+        note "GCP resources: gpu=$CLOUD_GPU x$CLOUD_MIN_GPUS (>=${CLOUD_MIN_GPU_MEMORY}GB VRAM) cpu>=$CLOUD_MIN_CPU mem>=${CLOUD_MIN_MEMORY}GB disk=${CLOUD_MIN_DISK}GB"
+        note "GCP policy:    on_finish=$CLOUD_ON_FINISH spot=$GCP_SPOT detach=$DETACH${GCP_MACHINE_TYPE:+ machine=$GCP_MACHINE_TYPE}${GCP_OUTPUTS_URI:+ outputs=$GCP_OUTPUTS_URI}"
+        ;;
+    aws)
+        note "AWS target:    region=$AWS_REGION key=$AWS_KEY_NAME${AWS_INSTANCE_TYPE:+ type=$AWS_INSTANCE_TYPE}"
+        note "AWS resources: gpu=$CLOUD_GPU x$CLOUD_MIN_GPUS (>=${CLOUD_MIN_GPU_MEMORY}GB VRAM) cpu>=$CLOUD_MIN_CPU mem>=${CLOUD_MIN_MEMORY}GB disk=${CLOUD_MIN_DISK}GB"
+        note "AWS policy:    on_finish=$CLOUD_ON_FINISH spot=$AWS_SPOT"
+        ;;
+    modal)
+        note "Modal target:  gpu=$CLOUD_GPU x$CLOUD_MIN_GPUS (>=${CLOUD_MIN_GPU_MEMORY}GB VRAM) cpu>=$CLOUD_MIN_CPU mem>=${CLOUD_MIN_MEMORY}GB timeout=${CLOUD_TIMEOUT_SECONDS}s"
+        note "Modal policy:  detach=$DETACH${MODAL_VOLUME:+ volume=$MODAL_VOLUME}${MODAL_RELEASE_OUT:+ release_out=$MODAL_RELEASE_OUT}"
+        ;;
+    slurm)
+        note "Slurm target:  host=${SLURM_HOST:-local} runtime=$SLURM_RUNTIME${SLURM_PARTITION:+ partition=$SLURM_PARTITION}${SLURM_GPU_PARTITION:+ gpu_partition=$SLURM_GPU_PARTITION}${SLURM_ACCOUNT:+ account=$SLURM_ACCOUNT}"
+        note "Slurm request: gpu=$CLOUD_GPU x$CLOUD_MIN_GPUS cpu>=$CLOUD_MIN_CPU mem>=${CLOUD_MIN_MEMORY}GB timeout=${CLOUD_TIMEOUT_SECONDS}s detach=$DETACH"
+        ;;
 esac
+if [ -n "$ARCHIVE_BUCKET" ]; then
+    note "GCS archive:   $ARCHIVE_BUCKET (name=${ARCHIVE_NAME:-mhcflurry-$RELEASE})"
+fi
 
 validate_release_provenance source_provenance 0
 if [ "$DRY_RUN" = "1" ]; then
@@ -2794,6 +3437,9 @@ if [ "$SKIP_TRAIN" != "1" ]; then
             ;;
         brev-provision)
             run_brev_training 1
+            ;;
+        gcp|aws|modal|slurm)
+            run_runplz_cloud_training
             ;;
         ssh)
             require_command ssh
@@ -2862,6 +3508,10 @@ else
     esac
 fi
 
+if [ "$DETACHED_SUBMITTED" = "1" ]; then
+    exit 0
+fi
+
 if [ "$SKIP_TRAIN" != "1" ]; then
     if [ "$BACKEND" = "ssh" ] && [ "$SYNC_REMOTE_OUTPUT" != "1" ]; then
         validate_ssh_remote_release_provenance
@@ -2875,6 +3525,8 @@ fi
 if [ "$SKIP_EVAL" != "1" ]; then
     if [ "$BREV_REMOTE_EVAL_DONE" = "1" ]; then
         note "Using evaluation produced on the Brev instance."
+    elif [ "$REMOTE_EVAL_DONE" = "1" ]; then
+        note "Using evaluation produced on the remote $BACKEND worker."
     else
         EVAL_OUT="$RUN_DIR/eval_comparison"
         run_cmd mkdir -p "$EVAL_OUT"
@@ -2979,6 +3631,8 @@ if [ "$SKIP_PLOTS" != "1" ]; then
     wait_paper_figures_prepare
     if [ "$BREV_REMOTE_PLOTS_DONE" = "1" ]; then
         note "Using plots produced on the Brev instance."
+    elif [ "$REMOTE_PLOTS_DONE" = "1" ]; then
+        note "Using plots produced on the remote $BACKEND worker."
     else
         plot_args=(
             mhcflurry eval plot-comparison
@@ -3026,6 +3680,22 @@ if [ "$SKIP_PLOTS" != "1" ]; then
     fi
 else
     note "Skipping plots."
+fi
+
+if [ -n "$ARCHIVE_BUCKET" ]; then
+    if [ "$DRY_RUN" != "1" ]; then
+        require_command runplz
+        require_clean_runplz
+    fi
+    archive_args=(
+        runplz experiments publish "$RUN_DIR"
+        --bucket "$ARCHIVE_BUCKET"
+        --name "${ARCHIVE_NAME:-mhcflurry-$RELEASE}"
+    )
+    if [ -n "$ARCHIVE_REGION" ]; then
+        archive_args+=(--region "$ARCHIVE_REGION")
+    fi
+    run_logged_step publish_gcs_archive "${archive_args[@]}"
 fi
 
 if [ "$DEPLOY_MODE" != "none" ]; then

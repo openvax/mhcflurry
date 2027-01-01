@@ -22,6 +22,12 @@ import sys
 import urllib.parse
 import urllib.request
 
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mhcflurry.cloud_training import MIN_RUNPLZ_VERSION, validate_runplz_version
+
 
 def editable_install_root(distribution):
     """Return the PEP 610 editable source root, if this is an editable install."""
@@ -43,7 +49,12 @@ def editable_install_root(distribution):
     ).resolve()
 
 
-def validate_runplz_provenance(executable, required_version):
+def validate_runplz_provenance(
+    executable,
+    required_version=None,
+    *,
+    min_version=MIN_RUNPLZ_VERSION,
+):
     """Validate version and checkout cleanliness for the active interpreter."""
     try:
         distribution = importlib.metadata.distribution("runplz")
@@ -54,13 +65,11 @@ def validate_runplz_provenance(executable, required_version):
             )
         ) from error
     actual_version = distribution.version
-    if actual_version != required_version:
-        raise ValueError(
-            "runplz version mismatch: required %s, found %s" % (
-                required_version,
-                actual_version,
-            )
-        )
+    validate_runplz_version(
+        actual_version,
+        min_version=min_version,
+        exact_version=required_version,
+    )
 
     import runplz
 
@@ -119,12 +128,14 @@ def validate_runplz_provenance(executable, required_version):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", required=True)
-    parser.add_argument("--required-version", required=True)
+    parser.add_argument("--required-version", default=None)
+    parser.add_argument("--min-version", default=MIN_RUNPLZ_VERSION)
     args = parser.parse_args(argv)
     try:
         identity = validate_runplz_provenance(
             args.executable,
-            args.required_version,
+            required_version=args.required_version,
+            min_version=args.min_version,
         )
     except (ValueError, json.JSONDecodeError) as error:
         parser.error(str(error))

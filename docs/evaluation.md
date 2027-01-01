@@ -270,10 +270,10 @@ record input hashes and coverage in figure provenance.
 
 ## Release and remote runs
 
-`mhcflurry train pan-allele-release` runs comparison and diagnostic plotting on
-the training machine before copying results home. Paper inputs that depend on
-locally licensed tools can remain on the control machine and be rendered after
-the remote artifacts arrive.
+`scripts/release/retrain_evaluate_deploy.sh` runs comparison and diagnostic
+plotting on the training machine before copying results home. Paper inputs that
+depend on locally licensed tools can remain on the control machine and be
+rendered after the remote artifacts arrive.
 
 Release maintainers should use the
 [release workflow guide](https://github.com/openvax/mhcflurry/tree/master/scripts/release)

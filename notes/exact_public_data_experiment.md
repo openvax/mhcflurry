@@ -64,7 +64,8 @@ Results and gates belong in the experiment directory, not solely in chat.
 Set `EXACT_PUBLIC_RUN_ID`, `EXACT_PUBLIC_SOURCE_COMMIT`, and
 `EXACT_PUBLIC_SOURCE_SHA256`. Upload the corresponding clean source archive to
 `mhcflurry-230-final-weights:/inputs/<run-id>/source.tar.gz`. From its clean
-extraction, use runplz 5.0.0 with a fresh local directory for each submission.
+extraction, use `runplz>=5.32.0,<6` (`pip install "mhcflurry[cloud]"`) with a
+fresh local directory for each submission.
 
 ```shell
 runplz modal --detach scripts/training/launch_exact_public_processing_modal.py \

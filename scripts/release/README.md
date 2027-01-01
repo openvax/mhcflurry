@@ -10,15 +10,21 @@ repository orchestration scripts.
 
 ## End-to-end workflow
 
-Use the public command rather than invoking the orchestration shell script
-directly:
+Run the release orchestration workflow from a clean checkout:
 
 ```shell
 MHCFLURRY_RELEASE_RECIPE=final-2.3.0-candidate-v2 \
-mhcflurry train pan-allele-release \
+scripts/release/retrain_evaluate_deploy.sh \
     --run-dir /path/to/release-run \
     --release 2.3.0 \
     --backend local
+```
+
+Check supported execution backends and local `runplz` credential readiness
+offline with:
+
+```shell
+mhcflurry train cloud-backends
 ```
 
 The workflow runs these stages in order:
@@ -45,39 +51,141 @@ sample-disjoint evaluation. It covers the union of pretraining, training,
 development and selection across every compared model. Historical affinity and
 external predictor lineage may remain unresolved; preserve that caveat.
 
-The command delegates process orchestration to
-`retrain_evaluate_deploy.sh`. That script remains internal because it owns shell
-training stages, traps, remote lifecycle, telemetry, and artifact
-synchronization.
+The script `scripts/release/retrain_evaluate_deploy.sh` coordinates local or
+remote training, provenance validation, evaluation, plotting, optional GCS
+experiment archiving (`--archive-bucket`), and optional deployment. All remote
+and HPC backends share `mhcflurry.cloud_training` and `runplz>=5.32.0,<6`.
 
 ## Choose a backend
 
-| Backend | Use it when | Required options |
+Install cloud and HPC support once in the driver environment:
+
+```shell
+pip install "mhcflurry[cloud]"   # installs runplz>=5.32.0,<6
+```
+
+### Existing machines (no cloud resource creation)
+
+| Backend | Use it when | Required options & credentials |
 |---|---|---|
-| `local` | The current machine has the required compute and storage. | None beyond the common arguments. |
-| `brev-existing` | A named Brev instance already exists. | `--brev-instance NAME` |
-| `brev-provision` | The workflow should select or create a Brev instance. | None; the name and shape can be automatic. |
-| `ssh` | Training should run in a specific remote checkout. | `--remote`, `--remote-repo`, `--remote-run-dir` |
+| `local` | This machine has the compute and storage. | Local Python/PyTorch environment; no cloud credentials. |
+| `ssh` | Training in a specific remote checkout. | `--remote`, `--remote-repo`, `--remote-run-dir`; local `ssh`/`rsync` keys or `~/.ssh/config`. |
+| `brev-existing` | A named Brev instance already exists. | `--brev-instance NAME`; `brev login`, `ssh`, `rsync`. |
+
+### Provisioned cloud backends (require `--confirm-provision` on live runs)
+
+Live runs on provisioned cloud backends refuse to launch unless you pass
+`--confirm-provision` (or `MHCFLURRY_CONFIRM_PROVISION=1`). Use `--dry-run`
+first to inspect the resource request and exact `runplz` commands without
+creating resources.
+
+| Backend | Use it when | Required options & credentials |
+|---|---|---|
+| `brev-provision` | Select or create a Brev GPU box (default `--on-finish stop`). | `brev login`, `ssh`, `rsync`; optional `--brev-provider` / `--brev-instance-type`. |
+| `gcp` | Provision a Google Cloud Compute Engine GPU VM (default `--on-finish delete`). | `--gcp-project PROJECT --gcp-zone ZONE`; `gcloud auth login`, `ssh`, `rsync`. Supports `--detach` (with `--gcp-outputs-uri gs://...`). |
+| `aws` | Provision an AWS EC2 GPU instance (default `--on-finish delete`). | `--aws-region REGION --aws-key-name KEY`; `aws configure` or SSO, EC2 key pair (`--aws-ssh-key-path`), `ssh`, `rsync`. |
+| `modal` | Run on managed Modal GPU containers. | `modal setup` (or `MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET`). Supports `--detach` with `--modal-volume NAME`. |
+
+### HPC batch scheduler
+
+| Backend | Use it when | Required options & credentials |
+|---|---|---|
+| `slurm` | Submit to an HPC cluster via `sbatch` (rootless Apptainer by default). | Local `sbatch`/`squeue`/`sacct` or `--slurm-host HOST` over SSH; optional `--slurm-partition`, `--slurm-gpu-partition`, `--slurm-account`, `--slurm-qos`, `--slurm-gres`, `--detach`. |
+
+### Backend examples
+
+Preview any remote backend offline without provisioning compute:
+
+```shell
+mhcflurry train cloud-backends
+runplz doctor
+scripts/release/retrain_evaluate_deploy.sh \
+    --run-dir /path/to/release-run --release 2.3.0 \
+    --backend gcp --gcp-project my-proj --gcp-zone us-central1-a \
+    --gpu A100,H100 --min-gpus 4 --dry-run
+```
+
+Launch on Google Cloud Compute Engine (attached, auto-collects outputs into `--run-dir` and deletes the VM on exit):
+
+```shell
+scripts/release/retrain_evaluate_deploy.sh \
+    --run-dir /path/to/release-run --release 2.3.0 \
+    --backend gcp --gcp-project my-proj --gcp-zone us-central1-a \
+    --gcp-fallback-zones us-central1-b,us-central1-c \
+    --gpu A100 --min-gpus 4 --on-finish delete \
+    --confirm-provision
+```
+
+Launch on AWS EC2 (EC2 A100 shapes are 8×A100 such as `p4d.24xlarge`; pass `--gpu L40S --min-gpus 4` or `--aws-instance-type` for other shapes):
+
+```shell
+scripts/release/retrain_evaluate_deploy.sh \
+    --run-dir /path/to/release-run --release 2.3.0 \
+    --backend aws --aws-region us-east-1 --aws-key-name my-key \
+    --aws-ssh-key-path ~/.ssh/my-key.pem \
+    --gpu A100 --min-gpus 8 --on-finish delete \
+    --confirm-provision
+```
+
+Launch detached on Modal with a persistent output volume (resumable across 24-hour windows):
+
+```shell
+scripts/release/retrain_evaluate_deploy.sh \
+    --run-dir /path/to/modal-submission --release 2.3.0 \
+    --backend modal --detach \
+    --modal-volume mhcflurry-model-training \
+    --modal-release-out /out/runs/mhcflurry-2.3.0 \
+    --confirm-provision
+runplz status  --outputs-dir /path/to/modal-submission
+runplz tail -f --outputs-dir /path/to/modal-submission
+runplz collect --outputs-dir /path/to/modal-submission
+```
+
+Submit to a Slurm cluster over SSH (or omit `--slurm-host` on a login node):
+
+```shell
+scripts/release/retrain_evaluate_deploy.sh \
+    --run-dir /path/to/slurm-run --release 2.3.0 \
+    --backend slurm --slurm-host login.cluster.edu \
+    --slurm-gpu-partition a100-gpu --slurm-account my-lab \
+    --gpu A100 --min-gpus 4 --detach
+runplz status  --outputs-dir /path/to/slurm-run
+runplz collect --outputs-dir /path/to/slurm-run
+```
+
+Launch on an existing SSH host:
+
+```shell
+scripts/release/retrain_evaluate_deploy.sh \
+    --run-dir /path/to/release-run --release 2.3.0 \
+    --backend ssh --remote gpu-box \
+    --remote-repo /home/user/mhcflurry --remote-run-dir /data/release-run
+```
+
+All attached remote backends (`ssh`, `brev-*`, `gcp`, `aws`, `modal`, `slurm`)
+deliver a standard local `--run-dir` that evaluation, plotting, GCS archiving
+(`--archive-bucket gs://...`), and deployment validation consume unchanged.
 
 SSH authentication comes from the local `ssh` and `rsync` configuration. Before
 training, the workflow verifies the remote commit and tracked worktree so model
 provenance cannot be stamped from a different checkout.
 
 By default every remote backend synchronizes its outputs before local
-evaluation, plotting, or deployment. `--no-sync-remote-output` is an explicit
-training-only mode: combine it with `--skip-eval --skip-plots` and leave
-deployment disabled. SSH runs validate the completed models on the remote host
-before returning success, and the Brev launcher performs the same artifact-only
-validation inside the remote job. This mode therefore does not depend on
-nonexistent local `info.txt` files. For Brev, deletion and
-delete-on-stop-failure cleanup are rejected because the instance disk holds the
-only artifact copy.
+evaluation, plotting, or deployment. `--no-sync-remote-output` (for `ssh` and
+`brev-*`) is an explicit training-only mode: combine it with `--skip-eval
+--skip-plots` and leave deployment disabled. SSH runs validate the completed
+models on the remote host before returning success, and the `runplz` launcher
+performs the same artifact-only validation inside the remote job. For Brev,
+deletion and delete-on-stop-failure cleanup are rejected because the instance
+disk holds the only artifact copy.
 
 ## Brev selection, synchronization, and cleanup
 
-Install `runplz==5.0.0` in the environment that runs the Brev launcher.
-The release script checks the version in the interpreter selected by the
-`runplz` executable. The remote image uses the same version.
+Install `runplz>=5.32.0,<6` (`pip install "mhcflurry[cloud]"`) in the
+environment that runs the launcher. The release script checks that the
+interpreter selected by the `runplz` executable satisfies `>=5.32.0,<6` and
+(when editable) has a clean git checkout. The remote container image installs
+the same `runplz>=5.32.0,<6` range.
 
 `brev-provision` defaults to automatic inventory selection using the release
 workload requirements: 4 A100-class GPUs with at least 35 GB VRAM each, 32 CPUs,
@@ -152,7 +260,7 @@ arrive.
 
 See the [evaluation guide](../../docs/evaluation.md) for the canonical output
 map, saved-prediction schema, score orientation, and external-predictor adapter.
-Run `mhcflurry train pan-allele-release --help` for the complete release option
+Run `scripts/release/retrain_evaluate_deploy.sh --help` for the complete release option
 list.
 
 ## Package and deploy models
