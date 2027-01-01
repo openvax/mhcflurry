@@ -29,7 +29,7 @@ import re
 from typing import Any
 
 
-MIN_RUNPLZ_VERSION = "5.32.0"
+MIN_RUNPLZ_VERSION = "5.35.1"
 MAX_RUNPLZ_MAJOR = 6
 RUNPLZ_VERSION_SPEC = "runplz>=%s,<%d" % (MIN_RUNPLZ_VERSION, MAX_RUNPLZ_MAJOR)
 
@@ -119,7 +119,7 @@ BACKEND_SPECS: tuple[BackendSpec, ...] = (
         supports_detach=False,
         default_on_finish="leave",
         summary="Run on an already-existing named Brev instance via runplz.",
-        auth_requirements="runplz>=5.32.0, brev CLI (`brev login`), ssh, rsync.",
+        auth_requirements="runplz>=5.35.1, brev CLI (`brev login`), ssh, rsync.",
     ),
     BackendSpec(
         name="brev-provision",
@@ -129,7 +129,7 @@ BACKEND_SPECS: tuple[BackendSpec, ...] = (
         supports_detach=False,
         default_on_finish="stop",
         summary="Select or create a Brev GPU instance via runplz, then stop/delete/leave.",
-        auth_requirements="runplz>=5.32.0, brev CLI (`brev login`), ssh, rsync.",
+        auth_requirements="runplz>=5.35.1, brev CLI (`brev login`), ssh, rsync.",
     ),
     BackendSpec(
         name="gcp",
@@ -139,7 +139,7 @@ BACKEND_SPECS: tuple[BackendSpec, ...] = (
         supports_detach=True,
         default_on_finish="delete",
         summary="Provision a Google Cloud Compute Engine GPU VM via runplz gcp.",
-        auth_requirements="runplz>=5.32.0, gcloud CLI (`gcloud auth login`), ssh, rsync.",
+        auth_requirements="runplz>=5.35.1, gcloud CLI (`gcloud auth login`), ssh, rsync.",
     ),
     BackendSpec(
         name="aws",
@@ -149,7 +149,7 @@ BACKEND_SPECS: tuple[BackendSpec, ...] = (
         supports_detach=False,
         default_on_finish="delete",
         summary="Provision an AWS EC2 GPU instance via runplz aws.",
-        auth_requirements="runplz>=5.32.0, aws CLI credentials, EC2 key pair, ssh, rsync.",
+        auth_requirements="runplz>=5.35.1, aws CLI credentials, EC2 key pair, ssh, rsync.",
     ),
     BackendSpec(
         name="modal",
@@ -159,7 +159,7 @@ BACKEND_SPECS: tuple[BackendSpec, ...] = (
         supports_detach=True,
         default_on_finish=None,
         summary="Run in a managed Modal GPU container via runplz modal.",
-        auth_requirements="runplz>=5.32.0, Modal token (`modal setup` or MODAL_TOKEN_*).",
+        auth_requirements="runplz>=5.35.1, Modal token (`modal setup` or MODAL_TOKEN_*).",
     ),
     BackendSpec(
         name="slurm",
@@ -169,7 +169,7 @@ BACKEND_SPECS: tuple[BackendSpec, ...] = (
         supports_detach=True,
         default_on_finish=None,
         summary="Submit an HPC Slurm batch job locally or over SSH via runplz slurm.",
-        auth_requirements="runplz>=5.32.0, sbatch/squeue/sacct locally or via --slurm-host SSH.",
+        auth_requirements="runplz>=5.35.1, sbatch/squeue/sacct locally or via --slurm-host SSH.",
     ),
 )
 
@@ -450,7 +450,7 @@ def parse_version_tuple(version_str: str) -> tuple[int, ...]:
     Parameters
     ----------
     version_str : str
-        Version string such as ``"5.32.0"``.
+        Version string such as ``"5.35.1"``.
 
     Returns
     -------
@@ -476,7 +476,7 @@ def validate_runplz_version(
     actual_version : str
         Installed ``runplz`` version string.
     min_version : str, optional
-        Inclusive minimum version (default ``5.32.0``).
+        Inclusive minimum version (default ``5.35.1``).
     max_major : int, optional
         Exclusive major upper bound (default ``6``).
     exact_version : str, optional
@@ -546,7 +546,7 @@ def build_training_image(
         :data:`DEFAULT_TRAINING_IMAGE`.
     runplz_requirement : str, optional
         PEP 508 requirement installed in the worker image so remote bootstrap
-        matches the driver (default ``"runplz>=5.32.0,<6"``).
+        matches the driver (default ``"runplz>=5.35.1,<6"``).
     apt_packages : sequence of str, optional
         Debian/Ubuntu system packages installed in the container image.
     pip_packages : sequence of str, optional
@@ -643,6 +643,36 @@ def brev_config_from_env(environ: Mapping[str, str] = os.environ) -> Any:
     )
 
 
+def baked_environment_from_env(backend: str, environ: Mapping[str, str] = os.environ) -> Any:
+    """Load a provider-specific runplz bake receipt from the driver.
+
+    Parameters
+    ----------
+    backend : str
+        Target provider (gcp, aws or slurm).
+    environ : mapping, optional
+        Driver environment with RUNPLZ_<PROVIDER>_BAKED_ENVIRONMENT.
+
+    Returns
+    -------
+    runplz.BakedEnvironment or None
+        The explicit artifact, validated before provisioning.
+    """
+    key = f"RUNPLZ_{backend.upper()}_BAKED_ENVIRONMENT"
+    filename = environ.get(key, "").strip()
+    if not filename:
+        return None
+    baked = import_runplz().BakedEnvironment.from_json(Path(filename).read_text())
+    if baked.backend != backend:
+        raise ValueError(f"{key} describes {baked.backend}, expected {backend}")
+    if backend == "gcp" and not baked.native_environment:
+        raise ValueError(f"{key} requires a native environment")
+    conflict = {"aws": "RUNPLZ_AWS_AMI", "slurm": "RUNPLZ_SLURM_IMAGE_URI"}.get(backend)
+    if conflict and environ.get(conflict, "").strip():
+        raise ValueError(f"Choose only one of {key} and {conflict}")
+    return baked
+
+
 def gcp_config_from_env(environ: Mapping[str, str] = os.environ) -> Any:
     """Build ``runplz.GcpConfig`` when GCP environment settings are provided.
 
@@ -701,6 +731,15 @@ def gcp_config_from_env(environ: Mapping[str, str] = os.environ) -> Any:
         ),
         "dry_run": parse_env_bool(environ, "RUNPLZ_GCP_DRY_RUN", default=False),
     }
+    if kwargs["fallback_zones"] or kwargs["capacity_wait_seconds"]:
+        kwargs["placement_policy"] = runplz.PlacementPolicy(
+            capacity_wait_seconds=kwargs["capacity_wait_seconds"],
+            rotate_zones=bool(kwargs["fallback_zones"]),
+            failover_on_quota=parse_env_bool(environ, "RUNPLZ_GCP_FAILOVER_ON_QUOTA", default=False),
+        )
+    baked = baked_environment_from_env("gcp", environ)
+    if baked is not None:
+        kwargs.update(baked_environment=baked, use_docker=False)
     raw_iap = environ.get("RUNPLZ_GCP_IAP_TUNNEL", "").strip()
     if raw_iap:
         kwargs["iap_tunnel"] = parse_env_bool(environ, "RUNPLZ_GCP_IAP_TUNNEL")
@@ -733,7 +772,10 @@ def aws_config_from_env(environ: Mapping[str, str] = os.environ) -> Any:
         )
     runplz = import_runplz()
     aws_cls = resolve_runplz_config_class(runplz, "AwsConfig")
+    baked = baked_environment_from_env("aws", environ)
     return aws_cls(
+        baked_environment=baked,
+        use_docker=baked is None,
         region=region,
         key_name=key_name,
         ssh_user=environ.get("RUNPLZ_AWS_SSH_USER", "ubuntu").strip() or "ubuntu",
@@ -773,6 +815,7 @@ def slurm_config_from_env(environ: Mapping[str, str] = os.environ) -> Any:
     runplz = import_runplz()
     slurm_cls = resolve_runplz_config_class(runplz, "SlurmConfig")
     return slurm_cls(
+        baked_environment=baked_environment_from_env("slurm", environ),
         host=environ.get("RUNPLZ_SLURM_HOST", "").strip() or None,
         partition=environ.get("RUNPLZ_SLURM_PARTITION", "").strip() or None,
         gpu_partition=environ.get("RUNPLZ_SLURM_GPU_PARTITION", "").strip() or None,

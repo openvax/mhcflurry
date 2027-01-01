@@ -32,7 +32,7 @@ WORKFLOW_SCRIPT = REPO_ROOT / "scripts" / "release" / "retrain_evaluate_deploy.s
 LAUNCHER_SCRIPT = REPO_ROOT / "scripts" / "training" / "launch_pan_allele_training_remote.py"
 
 
-def _make_fake_runplz(monkeypatch, *, version="5.32.0", detected=None):
+def _make_fake_runplz(monkeypatch, *, version="5.35.1", detected=None):
     fake_runplz = types.ModuleType("runplz")
     fake_config = types.ModuleType("runplz.config")
     fake_experiments = types.ModuleType("runplz.experiments")
@@ -75,6 +75,7 @@ def _make_fake_runplz(monkeypatch, *, version="5.32.0", detected=None):
         def local_entrypoint(self, *_args, **_kwargs):
             return lambda fn: fn
 
+    fake_runplz.PlacementPolicy = types.SimpleNamespace
     fake_runplz.__version__ = version
     fake_runplz.App = FakeApp
     fake_runplz.Image = FakeImage
@@ -149,15 +150,17 @@ def test_parse_gpu_spec_and_resource_spec():
 
 
 def test_validate_runplz_version_range_and_exact():
-    cloud_training.validate_runplz_version("5.32.0")
-    cloud_training.validate_runplz_version("5.33.1")
+    cloud_training.validate_runplz_version("5.35.1")
+    cloud_training.validate_runplz_version("5.36.0")
+    with pytest.raises(ValueError, match="outside supported range"):
+        cloud_training.validate_runplz_version("5.35.0")
     with pytest.raises(ValueError, match="outside supported range"):
         cloud_training.validate_runplz_version("5.0.0")
     with pytest.raises(ValueError, match="outside supported range"):
         cloud_training.validate_runplz_version("6.0.0")
     cloud_training.validate_runplz_version("5.0.0", exact_version="5.0.0")
     with pytest.raises(ValueError, match="version mismatch"):
-        cloud_training.validate_runplz_version("5.32.0", exact_version="5.0.0")
+        cloud_training.validate_runplz_version("5.35.1", exact_version="5.0.0")
 
 
 def test_backend_config_builders_and_build_cloud_app(monkeypatch):
@@ -221,7 +224,7 @@ def test_backend_config_builders_and_build_cloud_app(monkeypatch):
 
 
 def test_cloud_backends_cli_reports_readiness(monkeypatch, capsys):
-    _, seen_verify = _make_fake_runplz(monkeypatch, version="5.32.0")
+    _, seen_verify = _make_fake_runplz(monkeypatch, version="5.35.1")
     assert cli_main.main(["train", "cloud-backends", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["runplz_installed"] is True
@@ -283,7 +286,7 @@ def test_validate_runplz_provenance_min_version_rejects_old(tmp_path):
             str(py),
             str(REPO_ROOT / "scripts/release/validate_runplz_provenance.py"),
             "--executable", str(venv / "bin" / "runplz"),
-            "--min-version", "5.32.0",
+            "--min-version", "5.35.1",
         ],
         capture_output=True,
         text=True,
@@ -550,10 +553,10 @@ def test_detached_modal_submission_with_confirm_provision_exits_after_submit(tmp
     py = fake_venv / "bin" / "python"
     site = fake_venv / "lib" / ("python%d.%d" % sys.version_info[:2]) / "site-packages"
     (site / "runplz").mkdir(parents=True)
-    (site / "runplz-5.32.0.dist-info").mkdir()
-    (site / "runplz" / "__init__.py").write_text('__version__ = "5.32.0"\n')
-    (site / "runplz-5.32.0.dist-info" / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.32.0\n"
+    (site / "runplz-5.35.1.dist-info").mkdir()
+    (site / "runplz" / "__init__.py").write_text('__version__ = "5.35.1"\n')
+    (site / "runplz-5.35.1.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.35.1\n"
     )
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -609,10 +612,10 @@ def test_attached_slurm_and_gcp_produce_consumable_local_run_dir(tmp_path):
     py = fake_venv / "bin" / "python"
     site = fake_venv / "lib" / ("python%d.%d" % sys.version_info[:2]) / "site-packages"
     (site / "runplz").mkdir(parents=True)
-    (site / "runplz-5.32.0.dist-info").mkdir()
-    (site / "runplz" / "__init__.py").write_text('__version__ = "5.32.0"\n')
-    (site / "runplz-5.32.0.dist-info" / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.32.0\n"
+    (site / "runplz-5.35.1.dist-info").mkdir()
+    (site / "runplz" / "__init__.py").write_text('__version__ = "5.35.1"\n')
+    (site / "runplz-5.35.1.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: runplz\nVersion: 5.35.1\n"
     )
 
     # Pre-seed a template artifact tree that the stubbed runplz copies into
@@ -675,3 +678,64 @@ def test_attached_slurm_and_gcp_produce_consumable_local_run_dir(tmp_path):
         assert (run_dir / "affinity/models.combined/info.txt").is_file()
         assert (run_dir / "presentation/models/info.txt").is_file()
 
+
+
+def test_baked_environment_and_placement(tmp_path):
+    runplz = pytest.importorskip("runplz", minversion="5.35.1")
+    from runplz.readiness import NativeEnvironment
+
+    path = tmp_path / "baked.json"
+    baked = runplz.BakedEnvironment.for_gcp(
+        "project", NativeEnvironment("image", "123", "/usr/bin/python"))
+    path.write_text(baked.to_json())
+    env = {"RUNPLZ_GCP_PROJECT": "project", "RUNPLZ_GCP_ZONE": "us-central1-a",
+           "RUNPLZ_GCP_FALLBACK_ZONES": "us-central1-b", "RUNPLZ_GCP_CAPACITY_WAIT_SECONDS": "60",
+           "RUNPLZ_GCP_BAKED_ENVIRONMENT": str(path)}
+    config = cloud_training.gcp_config_from_env(env)
+    assert config.native_environment == baked.native_environment
+    assert not config.use_docker
+    assert config.placement_policy.capacity_wait_seconds == 60
+    assert config.placement_policy.rotate_zones
+    with pytest.raises(ValueError, match="expected slurm"):
+        cloud_training.slurm_config_from_env({"RUNPLZ_SLURM_BAKED_ENVIRONMENT": str(path)})
+    path.write_text(runplz.BakedEnvironment.for_slurm("/tmp/model.sif").to_json())
+    assert cloud_training.slurm_config_from_env(
+        {"RUNPLZ_SLURM_BAKED_ENVIRONMENT": str(path)}).image_uri == "/tmp/model.sif"
+    path.write_text(runplz.BakedEnvironment.for_aws("ami-0123456789abcdef0", "us-east-1").to_json())
+    env = {"RUNPLZ_AWS_REGION": "us-east-1", "RUNPLZ_AWS_KEY_NAME": "test",
+           "RUNPLZ_AWS_BAKED_ENVIRONMENT": str(path)}
+    assert cloud_training.aws_config_from_env(env).ami == "ami-0123456789abcdef0"
+    with pytest.raises(ValueError, match="only one"):
+        cloud_training.aws_config_from_env(dict(env, RUNPLZ_AWS_AMI="ami-abcd"))
+
+
+@pytest.mark.parametrize("backend", ["modal", "slurm"])
+def test_detached_controller_preserves_resources_and_handle(monkeypatch, tmp_path, backend):
+    runplz = pytest.importorskip("runplz", minversion="5.35.1")
+    from runplz.teardown import is_async_teardown_active
+
+    monkeypatch.setenv("RUNPLZ_BACKEND", backend)
+    monkeypatch.setenv("MHCFLURRY_CONTROLLER_DIR", str(tmp_path))
+    monkeypatch.setenv(f"RUNPLZ_{backend.upper()}_DETACH", "1")
+    monkeypatch.setenv("RUNPLZ_MIN_DISK", "none" if backend == "modal" else "512")
+    spec = importlib.util.spec_from_file_location("training_launcher", LAUNCHER_SCRIPT)
+    launcher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launcher)
+    monkeypatch.setattr(launcher, "validate_local_release_source", lambda repo: None)
+    calls = []
+
+    def submit(function):
+        assert is_async_teardown_active()
+        calls.append(function)
+        return {"run_id": "test-run"}
+
+    monkeypatch.setattr(type(launcher.train_release_full), "remote", submit)
+    launcher.main()
+    assert not is_async_teardown_active()
+    assert len(calls) == 1
+    function, = calls
+    assert function.min_cpu == launcher.MIN_CPU
+    assert function.min_memory == launcher.MIN_MEMORY
+    assert function.min_disk == launcher.MIN_DISK
+    assert function.env["MHCFLURRY_STATUS_BACKEND"] == backend
+    assert runplz.ControllerHandle.load(tmp_path).run_id == "test-run"

@@ -337,8 +337,14 @@ def run_and_check(n_jobs=0, delete=True, additional_args=None):
 
 @pytest.mark.slow
 @pytest.mark.integration
-def test_run_parallel():
+def test_run_parallel(tmp_path, monkeypatch):
+    from mhcflurry.training_status import training_status, update_status
+
+    monkeypatch.setenv("MHCFLURRY_STATUS_DIR", str(tmp_path))
+    update_status(tmp_path, stage="affinity")
     run_and_check(n_jobs=2)
+    progress = training_status(tmp_path)["progress"]
+    assert progress["completed"] == progress["total"] == len(HYPERPARAMETERS_LIST) * 2
 
 
 @pytest.mark.slow

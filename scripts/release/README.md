@@ -8,6 +8,8 @@ MHCflurry and the chosen backend dependencies installed. A wheel-only
 installation provides prediction and low-level training commands, but not these
 repository orchestration scripts.
 
+See the [2.6 Hitlist data refresh plan](hitlist-2.6.md) for the proposed paired comparison.
+
 ## End-to-end workflow
 
 Run the release orchestration workflow from a clean checkout:
@@ -54,14 +56,69 @@ external predictor lineage may remain unresolved; preserve that caveat.
 The script `scripts/release/retrain_evaluate_deploy.sh` coordinates local or
 remote training, provenance validation, evaluation, plotting, optional GCS
 experiment archiving (`--archive-bucket`), and optional deployment. All remote
-and HPC backends share `mhcflurry.cloud_training` and `runplz>=5.32.0,<6`.
+and HPC backends share `mhcflurry.cloud_training` and `runplz>=5.35.1,<6`.
+
+## Monitor a release
+
+The full release writes `status/current.json` under the run directory.
+Read it where the worker runs or copy just that directory. These commands
+do not start compute or contact a cloud API.
+
+```bash
+# Local run
+mhcflurry training-status --run-dir /runs/release
+mhcflurry training-status --run-dir /runs/release --json
+
+# SSH worker
+ssh trainer 'mhcflurry training-status --run-dir /runs/release'
+
+# brev-existing worker, using the instance's SSH alias and its release path
+ssh my-brev-instance 'mhcflurry training-status --run-dir /out/release'
+
+# Read a copy offline
+mkdir -p ./copy/status
+rsync -a trainer:/runs/release/status/ ./copy/status/
+mhcflurry training-status --run-dir ./copy
+```
+
+The schema 1 snapshot is replaced atomically. Stage and model events
+accumulate in `status/events.jsonl`. Timestamps are Unix seconds. Progress
+uses the planned queue and saved models, including work already present
+on resume. The rate covers up to 20 new completions. The ETA starts after
+the first new save and applies only to that queue. For parallel work the
+displayed settings describe the first planned item, then the latest save.
+Stages without a model count have no ETA.
+
+The worker samples GPU usage, memory and power every 30 seconds when
+`nvidia-smi` is available. Set `MHCFLURRY_GPU_TELEMETRY=0` to disable it.
+A running snapshot over two minutes old can indicate a stale copy. A
+30-minute pause between saves is a prompt to inspect worker logs. Neither
+signal establishes that a provider has stopped billing. Use `runplz status`
+for provider state and `runplz collect` for detached outputs.
+
+## runplz 5.35.1 configuration
+
+- GCP fallback zones and capacity waits use `PlacementPolicy`. Set
+  `RUNPLZ_GCP_FAILOVER_ON_QUOTA=1` with fallback zones to try another
+  placement after quota exhaustion. This does not opt into on-demand pricing.
+- To reuse a provider-specific artifact, set `RUNPLZ_GCP_BAKED_ENVIRONMENT`,
+  `RUNPLZ_AWS_BAKED_ENVIRONMENT` or `RUNPLZ_SLURM_BAKED_ENVIRONMENT` to the
+  driver-side path of a `BakedEnvironment.to_json()` file. The native
+  interpreter or Slurm image needs the release dependencies. For GCP use
+  an attached native worker with deletion enabled. Supply a single source
+  for the AMI or Slurm image.
+- Detached Modal and Slurm runs use `launch_controller` and save a
+  `ControllerHandle` in the submission directory. The original CPU, memory,
+  disk and timeout requests are preserved. GCP keeps its existing worker
+  deadline and durable output checks. The driver waits for pending VM
+  deletions on leaving `teardown_scope`.
 
 ## Choose a backend
 
 Install cloud and HPC support once in the driver environment:
 
 ```shell
-pip install "mhcflurry[cloud]"   # installs runplz>=5.32.0,<6
+pip install "mhcflurry[cloud]"   # installs runplz>=5.35.1,<6
 ```
 
 ### Existing machines (no cloud resource creation)
@@ -181,11 +238,11 @@ disk holds the only artifact copy.
 
 ## Brev selection, synchronization, and cleanup
 
-Install `runplz>=5.32.0,<6` (`pip install "mhcflurry[cloud]"`) in the
+Install `runplz>=5.35.1,<6` (`pip install "mhcflurry[cloud]"`) in the
 environment that runs the launcher. The release script checks that the
-interpreter selected by the `runplz` executable satisfies `>=5.32.0,<6` and
+interpreter selected by the `runplz` executable satisfies `>=5.35.1,<6` and
 (when editable) has a clean git checkout. The remote container image installs
-the same `runplz>=5.32.0,<6` range.
+the same `runplz>=5.35.1,<6` range.
 
 `brev-provision` defaults to automatic inventory selection using the release
 workload requirements: 4 A100-class GPUs with at least 35 GB VRAM each, 32 CPUs,
