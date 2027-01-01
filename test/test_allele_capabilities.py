@@ -140,6 +140,18 @@ def test_missing_training_columns_are_unknown_and_explicit_species_survive(tmp_p
     assert result["species_strata"][0]["host_species"] == "Homo sapiens"
 
 
+def test_capability_report_hashes_current_sources(tmp_path, predictor, monkeypatch):
+    (tmp_path / "info.txt").write_text("bundle metadata")
+    monkeypatch.setattr(Class1PresentationPredictor, "load", lambda path: predictor)
+
+    report = allele_capabilities.capability_report(tmp_path, ["DLA-88*001:01"], [9])
+    generator = report["generator"]
+    sources = generator["source_files"]
+    assert sources["allele_capabilities.py"] == generator["source_sha256"]
+    assert "class1_presentation_predictor.py" in sources
+    assert "dla_evaluation.py" not in sources
+
+
 def test_eval_allele_capabilities_dispatch(monkeypatch):
     from mhcflurry.cli import eval_command
 
