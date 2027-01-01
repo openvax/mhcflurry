@@ -46,7 +46,7 @@ def generator_metadata(source_file):
                              ("mhcgnomes", "numpy", "pandas", "torch")},
             "source_sha256": sha256_file(source_file),
             "source_files": {name: sha256_file(Path(__file__).parent / name) for name in (
-                "allele_capabilities.py", "dla_evaluation.py", "common.py",
+                "allele_capabilities.py", "common.py",
                 "sample_disjointness.py", "training_provenance.py",
                 "class1_affinity_predictor.py", "class1_processing_predictor.py",
                 "class1_presentation_predictor.py")}}
