@@ -34,6 +34,8 @@ def test_resumed_progress_and_offline_report(tmp_path, monkeypatch, capsys):
     saved = status.model_progress(items, items[7:])
     assert status.training_status(remote)["progress"]["eta_seconds"] is None
     monkeypatch.setattr(status.time, "time", lambda: 160)
+    status.model_started("model-9", {"minibatch_size": 64})
+    status.model_started("model-10", items[10]["hyperparameters"])
     saved("model-9")
     local = tmp_path / "copy"
     (local / "status").mkdir(parents=True)
@@ -45,7 +47,8 @@ def test_resumed_progress_and_offline_report(tmp_path, monkeypatch, capsys):
     assert report["variant_elapsed_seconds"] == 120
     assert report["progress"]["models_per_hour"] == 60
     assert report["progress"]["eta_seconds"] == 240
-    assert report["progress"]["cell"] == dict(
+    assert list(report["progress"]["active"]) == ["model-10"]
+    assert report["progress"]["active"]["model-10"] == dict(
         held_out_samples=10, learning_rate=0.0005, minibatch_size=512
     )
     main(["training-status", "--run-dir", str(local)])
@@ -99,7 +102,7 @@ def test_heartbeat_and_model_saves_preserve_each_other(tmp_path):
     assert len(snapshot["progress"]["samples"]) == 21
     assert snapshot["progress"]["eta_seconds"] == 0
     events = (tmp_path / "status/events.jsonl").read_text().splitlines()
-    assert [json.loads(row)["progress"]["completed"] for row in events] == list(range(31))
+    assert [json.loads(row)["completed"] for row in events] == list(range(31))
 
 
 def test_shell_writer_and_cli_errors(tmp_path):

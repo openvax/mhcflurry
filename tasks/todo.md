@@ -7,15 +7,17 @@ The cloud extra and launch checks must agree on runplz 5.35.1.
 
 - [x] Trace local, SSH, Brev and cloud entry points and saved work items.
 - [x] Record atomic snapshots and event history at stage and model boundaries.
-- [ ] Verify resume, moving throughput, failure, GPU fallback and copied reports.
-- [ ] Exercise the provider configuration and controller offline. Preserve
+- [x] Verify resume, moving throughput, failure, GPU fallback and copied reports.
+- [x] Exercise the provider configuration and controller offline. Preserve
       explicit cost confirmation, resource requests and cleanup semantics.
 
 The local CLI read a copied queue at 166/512 and the full workflow
 preserved a simulated preparation exit of 17. Simulated submissions returned
-readable handles for both Modal and Slurm. The next step is to check the
-[status tests](../test/test_training_status.py) and the existing serial and
-parallel integration suites in CI.
+readable handles for both Modal and Slurm. All 298 targeted tests and 28
+doctests passed. [PR #672](https://github.com/openvax/mhcflurry/pull/672)
+adds [status tests](../test/test_training_status.py) and checks progress
+in the existing serial and parallel integration suites. Verify the CI
+matrix on the merged #671 base before release.
 
 ## #655 · Plan the MHCflurry 2.6 retrain on Hitlist
 
@@ -27,6 +29,7 @@ export, source rights, release archives and sample lineage.
 - [x] Specify the source reconciliation ledger, paired comparisons, and
       conditions that block starting a run or replacing the default.
 
+[PR #672](https://github.com/openvax/mhcflurry/pull/672) includes the plan.
 The [comparison plan](../scripts/release/hitlist-2.6.md) separates the
 schema 2 training export from the historical v11 coverage audit. The next
 step is to qualify a frozen generation and recover the sampled presentation

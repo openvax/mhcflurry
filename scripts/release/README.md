@@ -86,7 +86,8 @@ accumulate in `status/events.jsonl`. Timestamps are Unix seconds. Progress
 uses the planned queue and saved models, including work already present
 on resume. The rate covers up to 20 new completions. The ETA starts after
 the first new save and applies only to that queue. For parallel work the
-displayed settings describe the first planned item, then the latest save.
+display shows the most recently started active item. The JSON field
+`progress.active` includes all reported items until their saves complete.
 Stages without a model count have no ETA.
 
 The worker samples GPU usage, memory and power every 30 seconds when

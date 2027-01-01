@@ -914,6 +914,9 @@ def train_model(
     if compile_warmup_only:
         return _run_compile_warmup(hyperparameters, fold_num, constant_data)
 
+    from ..training_status import model_started
+    model_started(work_item_name, hyperparameters)
+
     df = constant_data["train_data"]
     folds_df = constant_data["folds_df"]
     allele_encoding = constant_data["allele_encoding"]

@@ -61,6 +61,7 @@ def update_status(
     exit_code=None,
     completed=None,
     total=None,
+    item_name=None,
     cell=None,
     gpus=None,
     now=None,
@@ -78,8 +79,10 @@ def update_status(
     completed, total : int, optional
         Durable completion count and planned work. Supply total when opening
         a queue, including on resume, to reset the timing window.
+    item_name : str, optional
+        Work item starting or finishing a fit.
     cell : dict, optional
-        Hyperparameter settings of the reported work item.
+        Worker's settings at the start of a fit.
     gpus : list, optional
         Latest worker telemetry. Heartbeats never reopen a finished stage.
     now : float, optional
@@ -117,13 +120,18 @@ def update_status(
         if gpus is not None:
             data["gpus"] = gpus
         if total is not None:
-            data["progress"] = {"total": total, "samples": [], "cell": None}
+            data["progress"] = {"total": total, "samples": [], "active": {}}
         progress = data["progress"]
+        if progress and item_name is not None:
+            if cell is not None:
+                progress["active"][item_name] = cell
+            else:
+                progress["active"].pop(item_name, None)
         if completed is not None and progress is not None:
             samples = progress["samples"]
             samples.append([now, completed])
             del samples[:-21]
-            progress.update(completed=completed, cell=cell, last_progress_at=now)
+            progress.update(completed=completed, last_progress_at=now)
         if progress:
             start, count = progress["samples"][0]
             duration = now - start
@@ -153,8 +161,19 @@ def update_status(
             temporary.replace(current)
         finally:
             temporary.unlink(missing_ok=True)
-        if stage is not None or completed is not None or exit_code is not None:
-            events.write(payload + "\n")
+        if gpus is None or stage is not None:
+            event = dict(
+                time=now,
+                stage=data["stage"],
+                variant=data["variant"],
+                state=data["state"],
+                item_name=item_name,
+                cell=cell,
+                completed=completed,
+                total=total,
+                exit_code=exit_code,
+            )
+            events.write(json.dumps(event) + "\n")
             events.flush()
 
 
@@ -207,24 +226,43 @@ def model_progress(work_items, pending):
     directory = os.environ.get("MHCFLURRY_STATUS_DIR")
     if not directory:
         return lambda name: None
-    items = {item["work_item_name"]: item["hyperparameters"] for item in work_items}
     completed = len(work_items) - len(pending)
+    record_status(directory, completed=completed, total=len(work_items))
 
-    def report(name, total=None):
+    def saved(name):
         nonlocal completed
-        if total is None:
-            completed += 1
-        settings = items.get(name, {})
-        cell = {
-            key: settings[key] for key in ("minibatch_size", "learning_rate") if key in settings
-        }
-        held_out = os.environ.get("MHCFLURRY_STATUS_HELD_OUT", "")
-        if held_out.isdecimal():
-            cell["held_out_samples"] = int(held_out)
-        record_status(directory, completed=completed, total=total, cell=cell or None)
+        completed += 1
+        record_status(directory, completed=completed, item_name=name)
 
-    report(pending[0]["work_item_name"] if pending else None, len(work_items))
-    return report
+    return saved
+
+
+def model_started(name, hyperparameters):
+    """Register an active fit, excluding disposable resource probes.
+
+    Parameters
+    ----------
+    name : str
+        The work item identifier used in the saved model.
+    hyperparameters : dict
+        Settings for this worker. Record only public numeric training controls.
+    """
+    directory = os.environ.get("MHCFLURRY_STATUS_DIR")
+    if not directory:
+        return
+    from .pytorch_sizing import RESOURCE_PROBE_ACTIVE
+
+    if RESOURCE_PROBE_ACTIVE.get() is not None:
+        return
+    cell = {
+        key: hyperparameters[key]
+        for key in ("minibatch_size", "learning_rate")
+        if key in hyperparameters
+    }
+    held_out = os.environ.get("MHCFLURRY_STATUS_HELD_OUT", "")
+    if held_out.isdecimal():
+        cell["held_out_samples"] = int(held_out)
+    record_status(directory, item_name=name, cell=cell)
 
 
 def training_status(run_dir, *, now=None):
@@ -272,8 +310,10 @@ def format_training_status(data):
         lines.append(
             f"{completed}/{total} models{percent}  {progress['models_per_hour']:.1f} models/hour"
         )
-        if progress["cell"]:
-            lines.append("  ".join(f"{k}={v}" for k, v in progress["cell"].items()))
+        if progress["active"] and data["state"] == "running":
+            latest = next(reversed(progress["active"].values()))
+            settings = "  ".join(f"{k}={v}" for k, v in latest.items())
+            lines.append(f"{len(progress['active'])} active  {settings}".rstrip())
         if progress["eta_seconds"] is not None and data["state"] == "running":
             lines.append(f"Estimated time remaining {timedelta(seconds=progress['eta_seconds'])}")
         if progress["stalled"]:
